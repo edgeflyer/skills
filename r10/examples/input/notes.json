@@ -1,0 +1,173 @@
+{
+ "paper_card": {
+  "research_question": {
+   "value": "Does Drug X lower blood pressure?",
+   "status": "unclear",
+   "anchors": []
+  },
+  "data": {
+   "value": "300 adults enrolled; 284 completed follow-up",
+   "status": "reported",
+   "anchors": [
+    {
+     "source_id": "S1",
+     "unit_id": "S1-p2-b3",
+     "page": 2,
+     "paragraph_id": null,
+     "quote": "We enrolled 300 adults aged 40-65 years; 284 completed follow-up."
+    }
+   ]
+  },
+  "methods": {
+   "value": null,
+   "status": "not_reported",
+   "anchors": []
+  },
+  "key_findings": {
+   "value": "Systolic blood pressure fell by 8.5 mmHg at 12 weeks in completers",
+   "status": "reported",
+   "anchors": [
+    {
+     "source_id": "S1",
+     "unit_id": "S1-p3-b2",
+     "page": 3,
+     "paragraph_id": null,
+     "quote": "reduced systolic blood pressure by 8.5 mmHg at 12 weeks"
+    }
+   ]
+  },
+  "limitations": {
+   "value": "Single-center trial",
+   "status": "reported",
+   "anchors": [
+    {
+     "source_id": "S1",
+     "unit_id": "S1-p4-b2",
+     "page": 4,
+     "paragraph_id": null,
+     "quote": "limited to a single center"
+    }
+   ]
+  },
+  "conclusion": {
+   "value": null,
+   "status": "not_reported",
+   "anchors": []
+  }
+ },
+ "section_notes": [
+  {
+   "sec_id": "sec-1",
+   "title": "1 Introduction",
+   "points": [
+    {
+     "text": "Prior work found modest effects",
+     "attribution": "cited_work",
+     "conditions": null,
+     "anchors": [
+      {
+       "source_id": "S1",
+       "unit_id": "S1-p1-b4",
+       "page": 1,
+       "paragraph_id": null,
+       "quote": "Prior work found modest effects [2]"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "sec_id": "sec-3",
+   "title": "2.1 Participants",
+   "points": [
+    {
+     "text": "300 enrolled, 284 completed",
+     "attribution": "this_study",
+     "conditions": "adults aged 40-65",
+     "anchors": [
+      {
+       "source_id": "S1",
+       "unit_id": "S1-p2-b3",
+       "page": 2,
+       "paragraph_id": null,
+       "quote": "284 completed follow-up"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "sec_id": "sec-4",
+   "title": "3 Results",
+   "points": [
+    {
+     "text": "SBP reduced by 8.5 mmHg at 12 weeks",
+     "attribution": "this_study",
+     "conditions": "completers",
+     "anchors": [
+      {
+       "source_id": "S1",
+       "unit_id": "S1-p3-b2",
+       "page": 3,
+       "paragraph_id": null,
+       "quote": "by 8.5 mmHg at 12 weeks in completers"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "sec_id": "sec-5",
+   "title": "4 Discussion",
+   "points": [
+    {
+     "text": "Single center only",
+     "attribution": "this_study",
+     "conditions": null,
+     "anchors": [
+      {
+       "source_id": "S1",
+       "unit_id": "S1-p4-b2",
+       "page": 4,
+       "paragraph_id": null,
+       "quote": "single center"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "findings": [
+  {
+   "finding": "Drug X reduced systolic blood pressure by 8.5 mmHg",
+   "conditions": "completers, 12 weeks",
+   "anchors": [
+    {
+     "source_id": "S1",
+     "unit_id": "S1-p3-b2",
+     "page": 3,
+     "paragraph_id": null,
+     "quote": "reduced systolic blood pressure by 8.5 mmHg"
+    }
+   ]
+  }
+ ],
+ "knowledge_points": [
+  {
+   "term": "SBP",
+   "aliases": [
+    "systolic blood pressure"
+   ],
+   "definition": "systolic blood pressure",
+   "anchors": [
+    {
+     "source_id": "S1",
+     "unit_id": "S1-p3-b2",
+     "page": 3,
+     "paragraph_id": null,
+     "quote": "systolic blood pressure"
+    }
+   ]
+  }
+ ]
+}

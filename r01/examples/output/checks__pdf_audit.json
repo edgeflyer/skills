@@ -1,0 +1,51 @@
+{
+  "script": "pdf_audit",
+  "ok": true,
+  "counts": {
+    "pages": 4,
+    "blocks": 19,
+    "mean_coverage": 1.046,
+    "min_coverage": 0.997,
+    "duplicates": 0,
+    "unreadable_pages": 1,
+    "tables": 1
+  },
+  "issues": [
+    {
+      "severity": "warn",
+      "code": "PAGE_UNREADABLE",
+      "message": "页面没有可用的文字层或 OCR 块",
+      "where": {
+        "page": 4
+      }
+    },
+    {
+      "severity": "info",
+      "code": "COVERAGE_UNAVAILABLE",
+      "message": "部分页面缺少非零的原始字符分母",
+      "where": {
+        "pages": [
+          4
+        ]
+      }
+    }
+  ],
+  "pages": [
+    {
+      "page": 1,
+      "coverage": 0.997
+    },
+    {
+      "page": 2,
+      "coverage": 1.0
+    },
+    {
+      "page": 3,
+      "coverage": 1.14
+    },
+    {
+      "page": 4,
+      "coverage": null
+    }
+  ]
+}

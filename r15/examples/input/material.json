@@ -1,0 +1,16 @@
+{
+ "doi": "10.1000/p1",
+ "title": "Paper One",
+ "paragraphs": [
+  {
+   "source": "primary",
+   "paragraph_id": "p-0001",
+   "text": "Photocatalysis with titanium dioxide is widely studied."
+  },
+  {
+   "source": "secondary",
+   "paragraph_id": "sec2-p1",
+   "text": "We used commercial P25 TiO2 to degrade rhodamine B under visible light. (index copy)"
+  }
+ ]
+}

@@ -1,0 +1,56 @@
+[
+ {
+  "query_id": "Q1",
+  "question": "哪些方法优于基线？",
+  "match": {
+   "head": {
+    "type": "Method"
+   },
+   "relation": "outperforms",
+   "tail": {}
+  }
+ },
+ {
+  "query_id": "Q2",
+  "question": "两篇共有哪些概念？",
+  "shared_concepts": {
+   "sources": [
+    "primary",
+    "secondary"
+   ]
+  }
+ },
+ {
+  "query_id": "Q3",
+  "question": "第二篇里 P25 连着什么？",
+  "neighbors": {
+   "node": {
+    "label_contains": "p25",
+    "source_id": "secondary"
+   },
+   "depth": 1
+  }
+ },
+ {
+  "query_id": "Q4",
+  "question": "有没有相互矛盾的结果？",
+  "match": {
+   "head": {},
+   "relation": "contradicts",
+   "tail": {}
+  }
+ },
+ {
+  "query_id": "Q5",
+  "question": "锐钛矿 TiO2 与 rhodamine B 降解之间有路径吗？",
+  "path": {
+   "from": {
+    "label_contains": "anatase"
+   },
+   "to": {
+    "label_contains": "rhodamine"
+   },
+   "max_hops": 4
+  }
+ }
+]

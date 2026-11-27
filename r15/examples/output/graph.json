@@ -1,0 +1,62 @@
+{
+  "sources": [
+    {
+      "doi": "10.1000/p1",
+      "title": "Paper One",
+      "authors": [
+        "A. Author"
+      ],
+      "license": "CC-BY-4.0",
+      "sha256_expected": "da6cbd94935df6351fec32d1cbc043f35aa839b7b189e6115ecf3c2651ffaadc",
+      "source_id": "primary",
+      "sha256_actual": "da6cbd94935df6351fec32d1cbc043f35aa839b7b189e6115ecf3c2651ffaadc",
+      "hash_ok": true,
+      "files": [
+        "primary-material.json",
+        "material.json"
+      ],
+      "paragraphs": 3
+    },
+    {
+      "doi": "10.1000/p2",
+      "title": "Paper Two",
+      "authors": [
+        "B. Writer"
+      ],
+      "license": "CC-BY-4.0",
+      "sha256_expected": "54708e7255c368e0d646a553c6cd4d9b1aba3a96396bb72c0e0cb67aa3280da2",
+      "source_id": "secondary",
+      "sha256_actual": "54708e7255c368e0d646a553c6cd4d9b1aba3a96396bb72c0e0cb67aa3280da2",
+      "hash_ok": true,
+      "files": [
+        "secondary-material.json",
+        "secondary-publisher.xml",
+        "material.json"
+      ],
+      "paragraphs": 2
+    }
+  ],
+  "nodes": [
+    {
+      "node_id": "N1",
+      "label": "TiO2 photocatalyst",
+      "type": "Material",
+      "scope": "concept",
+      "source_id": null,
+      "aliases": [
+        "titanium dioxide"
+      ],
+      "instance_of": null,
+      "attributes": {},
+      "evidence": [
+        {
+          "source_id": "primary",
+          "paragraph_id": "p-0001",
+          "quote": "titanium dioxide"
+        }
+      ]
+    },
+    {
+      "node_id": "N2",
+
+…（示例截断：原文件共 289 行）

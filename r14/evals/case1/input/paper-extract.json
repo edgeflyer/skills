@@ -1,0 +1,116 @@
+{
+  "source_id": "coatings-afuf-2024",
+  "title": "Scribe undercut and retained adhesion of a platelet-filled acrylic coating under neutral salt fog",
+  "authors": ["Mira Solano", "Daniel K. Hsu", "Eva P. Renner"],
+  "year": 2024,
+  "version": "Accepted manuscript, revision 2",
+  "language": "en",
+  "paragraphs": [
+    {
+      "id": "abs-01",
+      "section": "Abstract",
+      "text": "Damage spreading from a deliberate defect and loss of adhesion away from that defect are different reasons for withdrawing a coated steel component from service. We examined both responses in an acrylic coating with and without a low loading of alumina platelets. Coated mild steel panels were exposed to neutral salt fog for 480 h, with chamber positions balanced over two runs. We measured scribe undercut, pull-off strength on unscribed panels and blistered area on intact faces. Separately cast free films provided a gravimetric comparison after immersion in saline solution. The filled coating showed less undercut and retained greater pull-off strength than the unfilled coating under the chamber protocol. The blister-area comparison was inconclusive. The results support evaluating edge and intact-face responses separately when screening formulations."
+    },
+    {
+      "id": "intro-01",
+      "section": "1 Introduction",
+      "text": "Waterborne acrylic coatings are often qualified first on flat laboratory panels because the panels can be made in matched batches, measured without complex fixturing and retained as physical records of the test. In a maintenance setting, however, an intact surface is rarely the only part that matters. A cut made during assembly can expose the substrate, and a repair coating can overlap an old edge where adhesion is already compromised. Measuring only the area of visible surface damage can therefore miss an important failure mode. The present study isolates three laboratory responses that inspectors can score without inferring a common mechanism from a change in appearance."
+    },
+    {
+      "id": "intro-02",
+      "section": "1 Introduction",
+      "text": "An earlier study by Ortega and Venn [1] reported that mica platelets reduced the chloride diffusion coefficient by 35% in solvent-borne epoxy films. That observation motivated an interest in platelet geometry, although film chemistry, filler identity and the measurement method all differ from those used here. Coating suppliers also describe platy particles as a means of increasing the distance travelled by penetrants between the exposed face and the steel substrate. A comparison of two practical formulations can establish whether the panels respond differently under a defined exposure. Establishing how molecules travelled through the polymer requires a separate measurement."
+    },
+    {
+      "id": "intro-03",
+      "section": "1 Introduction",
+      "text": "We selected a waterborne acrylic binder used for shop-applied primer screening. Our objective was to quantify the response to a single filler addition while holding the substrate preparation, binder and target dry-film thickness constant. We used a scribed panel for damage propagation and a separate unscribed panel for intact-face measurements, since the scribe creates a direct path to the metal. A companion free-film experiment was included to characterize net mass gain in the absence of the substrate. We report the three panel endpoints separately because the consequences of a change in each measurement differ for coating selection."
+    },
+    {
+      "id": "methods-01",
+      "section": "2 Methods",
+      "text": "The reference formulation, UF, contained no mineral filler. The filled formulation, AF, used the same acrylic binder with alumina platelets at 4.0% of dry solids by mass. The platelets were supplied as a dry powder and dispersed into one aliquot of the binder under overhead stirring. The reference aliquot was stirred for the same duration. Both formulations were drawn down on degreased, grit-blasted mild steel coupons from one sheet. Coatings cured at room temperature for seven days. We screened dry-film thickness before assigning panels to exposure, retaining coupons between 76 and 84 µm. The coating thickness was measured away from the edges and recorded before the scribes were made."
+    },
+    {
+      "id": "methods-02",
+      "section": "2 Methods",
+      "text": "For each formulation, eight scribed panels and eight unscribed panels entered the exposure experiment. The scribe was cut through the coating to the steel along the panel centreline. Edges and backs were sealed before exposure, and identification marks were placed on the sealed backs. Panels were divided equally between two chamber runs. Positions were assigned within run in advance and were exchanged at the inspection midpoint. The chamber delivered neutral salt fog at 35 °C with a 50 g/L NaCl feed for 480 h. The operators kept chamber and formulation records separate from the score sheets until the measurements were locked."
+    },
+    {
+      "id": "methods-03",
+      "section": "2 Methods",
+      "text": "Scribe undercut was measured after a gentle rinse and removal of coating that had visibly detached next to the incision. We averaged the widths from six transverse positions per scribed panel. On each unscribed panel, intact-face blister area was estimated from a photograph taken under oblique illumination after rinsing and before applying the pull-off dollies. The photographed region excluded the sealed margin. Pull-off strength was the mean of two dolly measurements per unscribed panel after an overnight recovery in the laboratory. Means and confidence intervals were computed at panel level with chamber run included as a block. Individual image fields and dollies were not counted as independent panels."
+    },
+    {
+      "id": "methods-04",
+      "section": "2 Methods",
+      "text": "Free films of both formulations were cast on a release liner and cured alongside the steel panels. Six independently cast films per formulation were removed from their liners, dried to stable mass and immersed in 3.5 wt% NaCl at 23 °C for 168 h. Films were blotted using the same procedure before weighing. We calculated the net mass increase relative to the pre-immersion mass of each film. The experiment was descriptive, and we did not fit a transport model to the films. The free films and the coated panels came from the same formulation mixes but were exposed in different apparatus under different conditions."
+    },
+    {
+      "id": "results-01",
+      "section": "3 Results",
+      "text": "After 480 h of neutral salt fog on coated mild steel, AF had less mean scribe undercut and greater mean pull-off strength than UF, with AF versus UF means of 1.8 versus 3.1 mm and 5.6 versus 4.4 MPa, respectively. The undercut contrast was based on the scribed series, whereas the pull-off contrast was based on the unscribed series. The run-adjusted AF-minus-UF confidence intervals excluded zero for both endpoints (Table 1). Panel-level values remained available for all assigned specimens. The opposite signs of the contrasts reflect the measurement scales: a smaller width and a greater strength each favour the filled formulation for the endpoint concerned."
+    },
+    {
+      "id": "results-02",
+      "section": "3 Results",
+      "text": "We did not detect a difference between AF and UF in intact-face blister area after the chamber exposure. Blisters occupied a small part of the scored faces in both groups, and individual panel scores overlapped. The interval for the AF-minus-UF difference included zero (Table 1). The screening experiment did not specify an equivalence margin. The photographic scores were retained as an independent endpoint and were not combined with scribe undercut into a composite damage score. We kept this comparison in the results because changes at the incision are sometimes used as an informal substitute for photographs of the intact coating."
+    },
+    {
+      "id": "results-03",
+      "section": "3 Results",
+      "text": "Free-film mass gains are reported in Table 1. All immersed films were recovered and weighed. The free-film series was summarized separately from the chamber endpoints, and no hypothesis test was performed for it. The wet mass recorded after blotting can reflect liquid retained by the film as well as changes in the solid fraction during immersion. The net value is consequently useful as a screening measurement at the stated time point. This study did not collect a time series from which a diffusion coefficient, a lag time or an equilibrium uptake could be estimated."
+    },
+    {
+      "id": "disc-01",
+      "section": "4 Discussion",
+      "text": "The lower scribe undercut and greater post-exposure adhesion of AF indicate improvements in two aspects of panel response. At an incision, the electrolyte has access to bare steel, and the measured width can depend on the way corrosion products accumulate underneath adjacent coating. With a pull-off dolly, the measured stress also depends on the response of the adhesive and the coated interface during loading. Pairing the tests makes it possible to report both responses from the same chamber runs. Differences between the tests also explain why we kept the specimens and outcomes separate when comparing formulations."
+    },
+    {
+      "id": "disc-02",
+      "section": "4 Discussion",
+      "text": "The panel responses together with the free-film mass gains may suggest that alumina platelets increased the tortuosity of aqueous transport through the intact acrylic film. We did not measure transport path length, platelet orientation, or chloride diffusivity. Changes in wetting at the substrate and in the mechanical response of the film could also contribute to the panel results. In particular, the scribe gives the electrolyte a route around the intact coating, while the mass measurement integrates every process that affects the weight of the free film. Resolving these possibilities would require a dedicated transport experiment and measurements of the film microstructure."
+    },
+    {
+      "id": "disc-03",
+      "section": "4 Discussion",
+      "text": "The blister-area interval was wide relative to the small scores recorded on the intact faces. Differences below the sensitivity of the photographic procedure remain possible. Whole-panel photography has the practical advantage that it leaves the region available for a subsequent adhesion measurement, but it supplies little information about the earliest changes beneath the coating. Also, all panels were prepared from one steel sheet and a single mix of each formulation. The chamber blocks account for run-to-run differences within this experiment. They cannot characterize batch-to-batch variation in filler dispersion or the effects of preparing steel by another process."
+    },
+    {
+      "id": "disc-04",
+      "section": "4 Discussion",
+      "text": "The choice of a single exposure duration was intended to make the formulation screen feasible on a laboratory schedule. End-of-test pull-off strength does not establish the trajectory of adhesion loss, and the single immersion time point does not show whether the coatings would reach different masses under longer exposure. A field programme could combine periodic inspection with records of time of wetness and repair history. Such records would help to decide whether the laboratory scribe measurement is informative for a particular maintenance setting. The present results are tied to the specified neutral fog and to the steel preparation used for these panels."
+    },
+    {
+      "id": "concl-01",
+      "section": "5 Conclusions",
+      "text": "In the 480 h neutral salt-fog panel test, the alumina-filled acrylic had less scribe undercut and greater post-exposure pull-off strength than the unfilled reference. Intact-face blister area did not show a detectable difference between formulations. Independent weighing of immersed free films adds a screening observation at a single time point. Taken together, the tests identify endpoints worth retaining in a larger qualification programme and indicate which additional measurements are needed to examine transport mechanisms."
+    },
+    {
+      "id": "ref-01",
+      "section": "References",
+      "text": "[1] A. Ortega and L. Venn (2020). Orientation of mica platelets and chloride transport in solvent-borne epoxy films. Journal of Barrier Coatings 8, 115–128."
+    }
+  ],
+  "tables": [
+    {
+      "id": "T1",
+      "label": "Table 1",
+      "caption": "Formulation-level results for the neutral salt-fog panel exposure and the separate immersion of companion free films.",
+      "columns": [
+        {"id": "endpoint", "label": "Endpoint (unit)"},
+        {"id": "specimen", "label": "Specimen and exposure"},
+        {"id": "AF_mean", "label": "AF mean"},
+        {"id": "UF_mean", "label": "UF mean"},
+        {"id": "difference_ci", "label": "95% CI for AF − UF"}
+      ],
+      "rows": [
+        {"id": "undercut", "endpoint": "Scribe undercut (mm)", "specimen": "Scribed mild steel; 480 h neutral salt fog", "AF_mean": "1.8", "UF_mean": "3.1", "difference_ci": "−1.8 to −0.8 mm"},
+        {"id": "pull_off", "endpoint": "Post-exposure pull-off strength (MPa)", "specimen": "Unscribed mild steel; 480 h neutral salt fog", "AF_mean": "5.6", "UF_mean": "4.4", "difference_ci": "0.5 to 1.9 MPa"},
+        {"id": "blister", "endpoint": "Blistered area (% of scored face)", "specimen": "Unscribed mild steel; 480 h neutral salt fog", "AF_mean": "0.7", "UF_mean": "0.9", "difference_ci": "−0.6 to 0.2 percentage points"},
+        {"id": "uptake", "endpoint": "Net mass gain (% of pre-immersion mass)", "specimen": "Free film; 168 h immersion in 3.5 wt% NaCl at 23 °C", "AF_mean": "0.62", "UF_mean": "0.91", "difference_ci": "—"}
+      ],
+      "notes": "AF: 4.0 wt% alumina platelets on dry solids. UF: unfilled acrylic. The panel rows use eight independent panels per formulation for each endpoint. The free-film row uses six independently cast films per formulation. — indicates that no inferential interval was calculated."
+    }
+  ]
+}

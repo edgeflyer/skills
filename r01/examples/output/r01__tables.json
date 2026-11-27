@@ -1,0 +1,36 @@
+[
+  {
+    "page": 3,
+    "bbox": [
+      100.0,
+      120.0,
+      400.0,
+      192.0
+    ],
+    "caption": "Table 1: Results.",
+    "n_rows": 3,
+    "n_cols": 3,
+    "header_rows": 1,
+    "rows": [
+      [
+        "Model",
+        "Acc",
+        "F1"
+      ],
+      [
+        "A",
+        "0.91",
+        "0.88"
+      ],
+      [
+        "B",
+        "0.85",
+        "0.80"
+      ]
+    ],
+    "method": "pymupdf",
+    "continued_from": null,
+    "table_id": "T1",
+    "csv": "tables/T1.csv"
+  }
+]

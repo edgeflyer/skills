@@ -1,0 +1,29 @@
+{
+  "segments": [
+    {
+      "seg_id": "P001",
+      "masked_text": "1 Introduction"
+    },
+    {
+      "seg_id": "P002",
+      "masked_text": "Attention mechanisms are not always interpretable ⟦M1⟧. We follow Smith et al. (2020) and use Fig. 2 as reference."
+    },
+    {
+      "seg_id": "P003",
+      "masked_text": "The p-value was 0.05 in 120 samples, which may indicate a weak effect of the attention mechanism on accuracy across all datasets."
+    },
+    {
+      "seg_id": "P005",
+      "masked_text": "Figure 2: The attention mechanism overview."
+    },
+    {
+      "seg_id": "P006",
+      "masked_text": "Results show that ⟦M2⟧ does not grow, see ⟦M3⟧."
+    }
+  ],
+  "map": {
+    "⟦M1⟧": "[3]",
+    "⟦M2⟧": "$x^2$",
+    "⟦M3⟧": "https://doi.org/10.1/abc"
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "script": "trans_check",
+  "ok": false,
+  "counts": {
+    "segments": 5,
+    "translated": 4,
+    "missing": 1,
+    "number_issues": 1,
+    "negation_warnings": 1,
+    "hedge_warnings": 1,
+    "term_issues": 1
+  },
+  "issues": [
+    {
+      "severity": "error",
+      "code": "MISSING_SEGMENT",
+      "message": "没有译文",
+      "where": {
+        "seg_id": "P001"
+      }
+    },
+    {
+      "severity": "error",
+      "code": "NUMBER_MISSING",
+      "message": "译文缺少原文数字 120",
+      "where": {
+        "seg_id": "P003"
+      }
+    },
+    {
+      "severity": "warn",
+      "code": "HEDGE_MAYBE_LOST",
+      "message": "译文可能遗漏限定",
+      "where": {
+        "seg_id": "P003"
+      }
+    },
+    {
+      "severity": "warn",
+      "code": "NEGATION_MAYBE_LOST",
+      "message": "译文可能遗漏否定",
+      "where": {
+        "seg_id": "P006"
+      }
+    },
+    {
+      "severity": "error",
+      "code": "TERM_NOT_APPLIED",
+      "message": "术语 attention mechanism 应译为 注意力机制",
+      "where": {
+        "seg_id": "P005"
+      }
+    }
+  ]
+}

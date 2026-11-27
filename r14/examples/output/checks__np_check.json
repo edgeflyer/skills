@@ -1,0 +1,24 @@
+{
+  "script": "np_check",
+  "ok": true,
+  "counts": {
+    "assertions": 3,
+    "evidence": 3,
+    "quotes_matched": 3,
+    "quotes_unmatched": 0,
+    "atomicity_warnings": 0,
+    "duplicates": 0
+  },
+  "issues": [
+    {
+      "severity": "warn",
+      "code": "CONDITION_NUMBER_NOT_IN_EVIDENCE",
+      "message": "条件 timepoint 的数字 12 未出现在证据引文中",
+      "where": {
+        "np_id": "NP001",
+        "line": 1,
+        "condition": "timepoint"
+      }
+    }
+  ]
+}

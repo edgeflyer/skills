@@ -1,0 +1,12 @@
+[
+ {
+  "decision": "not_merge",
+  "nodes": [
+   "N2",
+   "N3"
+  ],
+  "into": null,
+  "basis": "均为 TiO2，但一个是自制锐钛矿 25 nm 颗粒，一个是商用 P25，样品不同",
+  "note": ""
+ }
+]

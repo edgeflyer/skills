@@ -1,0 +1,6 @@
+edge_id,head,relation,tail,source_id,polarity,evidence_strength,derived,conditions,evidence,evidence_summary
+E1,N4,outperforms,N6,primary,positive,direct,,"{""metric"": ""rate constant""}","[{""source_id"": ""primary"", ""paragraph_id"": ""p-0003"", ""quote"": ""outperforming the ZnO baseline (0.05 min-1)""}]",primary:p-0003 outperforming the ZnO baseline (0.05 min-1)
+E2,N2,applied_to,N5,primary,positive,direct,,"{""light"": ""UV""}","[{""source_id"": ""primary"", ""paragraph_id"": ""p-0002"", ""quote"": ""applied them to methylene blue degradation under UV irradiation""}]",primary:p-0002 applied them to methylene blue degradation under UV irradiation
+E3,N3,applied_to,N7,secondary,positive,direct,,"{""light"": ""visible""}","[{""source_id"": ""secondary"", ""paragraph_id"": ""sec2-p1"", ""quote"": ""We used commercial P25 TiO2 to degrade rhodamine B""}]",secondary:sec2-p1 We used commercial P25 TiO2 to degrade rhodamine B
+I-N2,N2,is_instance_of,N1,primary,positive,,true,{},"[{""source_id"": ""primary"", ""paragraph_id"": ""p-0002"", ""quote"": ""anatase TiO2 nanoparticles (25 nm)""}]",primary:p-0002 anatase TiO2 nanoparticles (25 nm)
+I-N3,N3,is_instance_of,N1,secondary,positive,,true,{},"[{""source_id"": ""secondary"", ""paragraph_id"": ""sec2-p1"", ""quote"": ""commercial P25 TiO2""}]",secondary:sec2-p1 commercial P25 TiO2

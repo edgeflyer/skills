@@ -1,0 +1,62 @@
+{
+  "segments": [
+    {
+      "seg_id": "P001",
+      "unit_ids": [
+        "S1-p1-b1"
+      ],
+      "paragraph_ids": [],
+      "page": 1,
+      "section": "1 Introduction",
+      "kind": "heading",
+      "translate": true,
+      "text": "1 Introduction",
+      "sentences": [
+        {
+          "sid": "P001.s1",
+          "text": "1 Introduction"
+        }
+      ]
+    },
+    {
+      "seg_id": "P002",
+      "unit_ids": [
+        "S1-p1-b2"
+      ],
+      "paragraph_ids": [],
+      "page": 1,
+      "section": "1 Introduction",
+      "kind": "paragraph",
+      "translate": true,
+      "text": "Attention mechanisms are not always interpretable [3]. We follow Smith et al. (2020) and use Fig. 2 as reference.",
+      "sentences": [
+        {
+          "sid": "P002.s1",
+          "text": "Attention mechanisms are not always interpretable [3]."
+        },
+        {
+          "sid": "P002.s2",
+          "text": "We follow Smith et al. (2020) and use Fig. 2 as reference."
+        }
+      ]
+    },
+    {
+      "seg_id": "P003",
+      "unit_ids": [
+        "S1-p1-b4",
+        "S1-p2-b1"
+      ],
+      "paragraph_ids": [],
+      "page": 1,
+      "section": "1 Introduction",
+      "kind": "paragraph",
+      "translate": true,
+      "text": "The p-value was 0.05 in 120 samples, which may indicate a weak effect of the attention mechanism on accuracy across all datasets.",
+      "sentences": [
+        {
+          "sid": "P003.s1",
+          "text": "The p-value was 0.05 in 120 samples, which may indicate a weak effect of the attention mechanism on accuracy across all datasets."
+        }
+      ]
+
+…（示例截断：原文件共 154 行）

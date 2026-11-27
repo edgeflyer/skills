@@ -1,0 +1,46 @@
+{
+  "case_id": "r14-local-case1",
+  "task_type": "atomic_claims",
+  "output_contract": {
+    "type": "object",
+    "required": [
+      "case_id",
+      "publication_metadata",
+      "nanopublications",
+      "rejected_candidates",
+      "qc_summary",
+      "status",
+      "uncertainty"
+    ],
+    "properties": {
+      "case_id": {
+        "type": "string",
+        "description": "沿用本输入的 case_id"
+      },
+      "publication_metadata": {
+        "type": "object",
+        "description": "论文标题、作者、年份、版本和标识符"
+      },
+      "nanopublications": {
+        "type": "array",
+        "description": "带稳定标识的原子断言、证据、定位、来源及置信依据"
+      },
+      "rejected_candidates": {
+        "type": "array",
+        "description": "未作为本论文结果收录的候选及其理由、位置"
+      },
+      "qc_summary": {
+        "type": "object",
+        "description": "对断言粒度、证据覆盖与字段完整性的核查"
+      },
+      "status": {
+        "type": "string",
+        "description": "本次交付状态及必要的状态说明"
+      },
+      "uncertainty": {
+        "type": "object",
+        "description": "按类别记录未报告、无法判断或需要确认之处及来源"
+      }
+    }
+  }
+}
