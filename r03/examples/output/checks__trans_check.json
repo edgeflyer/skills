@@ -8,7 +8,11 @@
     "number_issues": 1,
     "negation_warnings": 1,
     "hedge_warnings": 1,
-    "term_issues": 1
+    "term_issues": 1,
+    "term_exceptions": 0,
+    "glossary_conflicts": 0,
+    "tables": 0,
+    "table_issues": 0
   },
   "issues": [
     {

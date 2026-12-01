@@ -12,7 +12,9 @@ import tempfile
 
 
 CITATION_PATTERN = r"\[\s*\d+(?:\s*[,‐‑‒–—−-]\s*\d+)*\s*\]"
-FORMULA_PATTERN = r"(?<![\\$])\$(?!\$)(?:\\[^\n]|[^\\$\n])+\$(?!\$)"
+# 行内公式 $...$：开头 $ 后不是空白，结尾 $ 前不是空白、后面不是数字（排除 "$100 and ... $250" 这类金额）
+FORMULA_PATTERN = r"(?<![\\$])\$(?![\s$])(?:\\[^\n]|[^\\$\n])+?(?<!\s)\$(?![$\d])"
+DISPLAY_PATTERN = r"(?<!\\)\$\$(?:\\.|[^$\\])+?\$\$"
 
 
 def read_text(path):
@@ -79,7 +81,7 @@ URL = r"(?i:https?://|ftp://|www\.)"
 DOI = r"(?<!\w)10\.\d{4,9}/"
 LINK_BODY = r"""[^\s<>"“”‘’。，、；：！？（）【】《》⟦⟧]+"""
 PROTECTED = re.compile(
-    rf"(?P<link>(?:{URL}|{DOI}){LINK_BODY})|{FORMULA_PATTERN}"
+    rf"(?P<link>(?:{URL}|{DOI}){LINK_BODY})|{DISPLAY_PATTERN}|{FORMULA_PATTERN}"
     rf"|\\\([^\n]*?\\\)|{CITATION_PATTERN}|{AUTHOR_CITATION}|{PLACEHOLDER}"
 )
 PLACEHOLDERS = re.compile(PLACEHOLDER)
@@ -126,6 +128,11 @@ def unmask(translations, masked):
     issues, result = [], {}
     for seg_id in dict.fromkeys([*expected, *translations]):
         target = translations.get(seg_id, "")
+        if not target.strip():
+            # 还没译的段（分批交付、预算截断）不查占位符；漏译由 trans_check 的 MISSING_SEGMENT 报
+            if seg_id in translations:
+                result[seg_id] = target
+            continue
         wanted = expected.get(seg_id, set())
         found = Counter(PLACEHOLDERS.findall(target))
         for token in sorted(wanted.difference(found), key=lambda item: (len(item), item)):

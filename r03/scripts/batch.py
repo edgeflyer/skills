@@ -40,8 +40,10 @@ def main():
         sys.exit(2)
     ids = [i for i in b.get("seg_ids", []) if segs.get(i, {}).get("translate", True)]
     gl = load(a.glossary) if a.glossary else []
-    text_all = " ".join(segs[i]["text"].lower() for i in ids if i in segs)
-    hits = [g for g in gl if g.get("src") and re.search(r"\b%s(?:e?s)?\b" % re.escape(g["src"].lower()), text_all)]
+    # 与 trans_check.py 用同一套匹配（Unicode 连字符归一、词内连字符当空格、复数），翻译前提示的术语就是之后要核对的术语
+    from trans_check import term_form, term_pattern
+    text_all = " ".join(term_form(segs[i]["text"]) for i in ids if i in segs)
+    hits = [g for g in gl if g.get("src") and term_pattern(term_form(g["src"]), inflected=True).search(text_all)]
     if hits:
         print("## 本批术语（必须使用）")
         for g in hits:
@@ -51,6 +53,9 @@ def main():
         s = segs.get(i, {})
         page = "p.%s · " % s["page"] if s.get("page") is not None else ""
         print("### %s [%s%s]" % (i, page, s.get("kind", "paragraph")))
+        if s.get("kind") == "table" or len(re.findall(r"(?m)^\s*\|.*\|\s*$", s.get("text", ""))) >= 2:
+            print("（表格：译成同样行数、列数的 Markdown 表格；只译表头和含文字的单元格，"
+                  "数字、符号、—、空单元格原样保留，不补值）")
         print(masked.get(i, s.get("text", "")))
         print()
     skipped = [i for i in b.get("seg_ids", []) if i not in ids]

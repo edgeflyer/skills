@@ -54,6 +54,17 @@ SENTENCE_END = re.compile(r"""[.?!。？！]+["'”’»」』）)\]】]*""")
 HEADING = re.compile(r"^ {0,3}(#+)[ \t]*(.*)$")
 SECTION_NUMBER = r"\d+(?:\.\d+)*"
 NUMBERED_HEADING = re.compile(r"^(?:#{1,6}\s+)?(" + SECTION_NUMBER + r")(?=\s|[.):、：]|$)")
+REFERENCES = re.compile(
+    r"^(?:#{1,6}\s+)?(?:" + SECTION_NUMBER + r"\.?\s*)?"
+    r"(?i:references?|bibliography|literature\s+cited|works\s+cited|reference\s+list)\s*$|^参考文献\s*$")
+
+
+def is_references(unit):
+    """参考文献节：节名或标题本身是 References / Bibliography / 参考文献。"""
+    names = [unit.get("section") or ""]
+    if unit.get("kind") in {"heading", "title"}:
+        names.append(unit.get("text") or "")
+    return any(REFERENCES.match(" ".join(name.split())) for name in names)
 
 
 def sentences(text, seg_id):
@@ -170,7 +181,7 @@ def section_units(units, selectors):
             yield unit
 
 
-def build_segments(units, merge):
+def build_segments(units, merge, translate_references=False):
     segments = []
     previous = None
     for unit in units:
@@ -178,6 +189,7 @@ def build_segments(units, merge):
         if kind == "header_footer":
             continue
         content = unit["text"].strip()
+        references = not translate_references and is_references(unit)
         if (merge and previous is not None and kind == previous["kind"] == "paragraph"
                 and unit.get("source_id") == previous.get("source_id")
                 and unit.get("source_file") == previous.get("source_file")
@@ -195,8 +207,12 @@ def build_segments(units, merge):
                 "seg_id": "P{:03d}".format(len(segments) + 1), "unit_ids": [unit["unit_id"]],
                 "paragraph_ids": [],
                 "page": unit.get("page"), "section": unit.get("section"), "kind": kind,
-                "translate": kind not in {"equation", "table"}, "text": content,
+                # 表格也要译（表头、文字单元格）；只有独立公式不译。数字和缺失值标记由 trans_check 逐格核对
+                # 参考文献列表默认保留原文（--translate-references 或 --sections 点名 References 时才译）
+                "translate": kind != "equation" and not references, "text": content,
             }
+            if references:
+                segment["keep_reason"] = "references"
             if kind == "heading" and unit.get("level") is not None:
                 segment["level"] = unit["level"]
             segments.append(segment)
@@ -214,7 +230,7 @@ def make_batches(segments, max_words):
     seg_ids = []
     size = 0  # Count half words so that Han characters can be added exactly.
     for segment in segments:
-        text = segment["text"]
+        text = segment["text"] if segment["translate"] else ""  # 不译的段（公式、参考文献）不占批次词数
         weight = 2 * sum(1 for _ in ENGLISH_WORD.finditer(text)) + len(HAN.findall(text))
         if seg_ids and size + weight > 2 * max_words:
             batches.append({"batch_id": "B{:02d}".format(len(batches) + 1),
@@ -239,6 +255,8 @@ def main():
     parser.add_argument("--max-words", type=int, default=1400)
     parser.add_argument("--from-unit")
     parser.add_argument("--to-unit")
+    parser.add_argument("--translate-references", action="store_true",
+                        help="参考文献列表也翻译（默认保留原文，标 keep_reason=references）")
     args = parser.parse_args()
     if args.max_words < 1:
         parser.error("--max-words 必须为正整数")
@@ -254,21 +272,32 @@ def main():
     if args.source is not None:
         units = [unit for unit in units if unit.get("source_id") == args.source]
     selected = select_units(units, args.from_unit, args.to_unit, parser)
+    translate_references = args.translate_references
     if args.sections is not None:
         selectors = [" ".join(key.split()).casefold() for key in args.sections.split(",") if key.strip()]
         if not selectors:
             parser.error("--sections 需要至少一个标题前缀或编号")
         included = {unit["unit_id"] for unit in section_units(units, selectors)}
         selected = [unit for unit in selected if unit["unit_id"] in included]
-    segments = build_segments(selected, args.units is not None)
+        translate_references = translate_references or any(REFERENCES.match(key) for key in selectors)
+    if not selected:
+        print("没有选中任何原文单元：检查 --source / --sections / --from-unit 是否与 units 里的 source_id、标题一致"
+              "（show_units.py 可查看）；若原文是扫描件或没有文字层，按 SKILL.md 的异常处置记录 material_missing",
+              file=sys.stderr)
+        sys.exit(2)
+    segments = build_segments(selected, args.units is not None, translate_references)
     batches = make_batches(segments, args.max_words)
+    references = sum(segment.get("keep_reason") == "references" for segment in segments)
     counts = {"segments": len(segments), "batches": len(batches),
               "translatable": sum(segment["translate"] for segment in segments),
+              "references_kept": references,
               "sentences": sum(len(segment["sentences"]) for segment in segments),
               "oversize_batches": sum(batch["words"] > args.max_words for batch in batches)}
     write_json(args.out, {"segments": segments, "batches": batches, "counts": counts})
-    print("{} 段，{} 批（{} 批超限） → {}".format(
-        len(segments), len(batches), counts["oversize_batches"], args.out))
+    print("{} 段（待译 {}{}），{} 批（{} 批超限） → {}".format(
+        len(segments), counts["translatable"],
+        "，参考文献 {} 段保留原文".format(references) if references else "",
+        len(batches), counts["oversize_batches"], args.out))
 
 
 if __name__ == "__main__":

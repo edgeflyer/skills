@@ -93,6 +93,8 @@ def main():
             "section": segment["section"], "kind": segment["kind"], "source": source,
             "target": target if status == "translated" else None, "status": status,
         })
+        if segment.get("keep_reason"):
+            alignment[-1]["keep_reason"] = segment["keep_reason"]  # 例如 references：参考文献按约定保留原文
         display = target if status == "translated" else "【未译】" if status == "missing" else ""
         if segment["kind"] == "heading":
             level = segment.get("level")
@@ -111,11 +113,15 @@ def main():
             if display:
                 markdown.append(display)
     if glossary is not None:
-        table = ["| 原文术语 | 译文术语 |", "| --- | --- |"]
+        table = ["| 原文术语 | 译文术语 | 依据与例外 |", "| --- | --- | --- |"]
         for term in glossary:
             source = term["src"]
             target = source if term.get("keep_original") else term.get("tgt", "")
-            table.append("| {} | {} |".format(markdown_cell(source), markdown_cell(target)))
+            basis = [str(term.get("note") or "").strip()]
+            basis += ["{} 不套用：{}".format(item["seg_id"], item.get("reason", ""))
+                      for item in term.get("exceptions") or [] if isinstance(item, dict) and item.get("seg_id")]
+            table.append("| {} | {} | {} |".format(markdown_cell(source), markdown_cell(target),
+                                                   markdown_cell("；".join(x for x in basis if x))))
         markdown.extend(["## 术语表", "\n".join(table)])
     write_json(args.out_json, alignment)
     write_text(args.out_md, "\n\n".join(markdown) + ("\n" if markdown else ""))

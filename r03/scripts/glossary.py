@@ -82,6 +82,11 @@ def write_report(path, script, counts, issues, **details):
     write_json(path, {"script": script, "ok": ok, "counts": counts, "issues": issues, **details})
 
 
+def term_form(text):
+    """术语匹配用的形式：在 normalize_text 基础上把词内连字符当空格（holdout-block、recorder‐hour 与术语表写法一致）。"""
+    return re.sub(r"(?<=\w)-(?=\w)", " ", normalize_text(text))
+
+
 def term_pattern(term, inflected=False):
     prefix = r"(?<![a-z0-9_])" if re.match(r"[a-z0-9_]", term) else ""
     suffix = r"(?![a-z0-9_])" if re.search(r"[a-z0-9_]$", term) else ""
@@ -89,13 +94,23 @@ def term_pattern(term, inflected=False):
     return re.compile(prefix + re.escape(term) + endings + suffix)
 
 
+def term_exceptions(row):
+    """术语表条目里的 exceptions：[{"seg_id": "P022", "reason": "此处 reach 是动词'达到'"}]，理由不能为空。"""
+    result = {}
+    for item in row.get("exceptions") or []:
+        if isinstance(item, dict) and item.get("seg_id") and str(item.get("reason") or "").strip():
+            result[str(item["seg_id"])] = " ".join(str(item["reason"]).split())
+    return result
+
+
 def check_glossary(segments, translations, glossary):
     entries = {}
     conflicts = set()
+    exceptions = {}
     issues = []
     for row in glossary:
         source = row["src"]
-        key = normalize_text(source)
+        key = term_form(source)
         target = row.get("tgt") or ""
         keep_original = row.get("keep_original", False)
         expected = source if keep_original else target
@@ -105,30 +120,36 @@ def check_glossary(segments, translations, glossary):
             issues.append(issue("error", "GLOSSARY_CONFLICT",
                                 "术语 {} 有不同的译法".format(source), term=source))
         entries.setdefault(key, (source, expected, signature, keep_original))
+        exceptions.setdefault(key, {}).update(term_exceptions(row))
 
     rules = []
     for key, (source, expected, signature, keep_original) in entries.items():
         if key and key not in conflicts:
             target = signature[1]
-            rules.append((source, expected, term_pattern(key, inflected=True),
-                          target, term_pattern(target) if keep_original else None))
-    occurrences = applied = 0
+            rules.append((key, source, expected, term_pattern(key, inflected=True),
+                          target, term_pattern(term_form(target)) if keep_original else None))
+    occurrences = applied = excepted = 0
     for segment in segments:
         if not segment["translate"]:
             continue
         seg_id = segment["seg_id"]
-        source_text = normalize_text(segment["text"])
+        source_text = term_form(segment["text"])
         target_text = normalize_text(translations.get(seg_id, ""))
-        for source, expected, pattern, target, kept in rules:
+        for key, source, expected, pattern, target, kept in rules:
             if not pattern.search(source_text):
                 continue
             occurrences += 1
-            if target and (kept.search(target_text) if kept else target in target_text):
+            if target and (kept.search(term_form(target_text)) if kept else target in target_text):
                 applied += 1
+            elif seg_id in exceptions.get(key, {}):
+                excepted += 1
+                issues.append(issue("info", "TERM_EXCEPTION", "术语 {} 在本段不套用 {}：{}".format(
+                    source, expected, exceptions[key][seg_id]), seg_id=seg_id))
             else:
                 issues.append(issue("error", "TERM_NOT_APPLIED",
                                     "术语 {} 应译为 {}".format(source, expected), seg_id=seg_id))
-    return {"terms": len(entries), "occurrences": occurrences, "applied": applied}, issues
+    return {"terms": len(entries), "occurrences": occurrences, "applied": applied,
+            "exceptions": excepted}, issues
 
 
 STOP_WORDS = set("""

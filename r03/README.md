@@ -9,7 +9,7 @@
 
 ## 输入与输出
 - **输入**：论文 PDF 或其原文单元、纯文本/Markdown；可附术语表。
-- **输出**：bilingual.md（带段号锚点和页码的双语对照）、alignment.json（段级对齐与状态）、glossary.json（术语表与译名依据）、review_items（需人工确认）、result.json。
+- **输出**：bilingual.md（带段号锚点和页码的双语对照）、alignment.json（段级对齐与状态）、glossary.json（术语表与译名依据；某段词义不同时用 `exceptions` 登记例外段号和理由）、review_items（需人工确认）、result.json。
 - `result.json` 统一包含：契约字段、`status`（success / partial / unknown / refused）与原因、`evidence`（原文定位与逐字短引）、`uncertainty`（材料缺失、原文未报告、冲突、工具失败、时间不足分开列）、`human_confirm`、`change_log`、`artifacts`、`self_check`（各脚本的计数和问题）、`provenance`（输入哈希、工具版本、用时）。
 
 ## 调用方式
@@ -30,7 +30,7 @@ python3 scripts/common/verify_quotes.py; python3 scripts/common/finalize.py
 | `scripts/segment.py` | 按原文单元切段、合并跨页跨栏续段、切句、按词数分批 |
 | `scripts/mask.py` | 公式、引用、URL/DOI 占位符保护与还原 |
 | `scripts/glossary.py` | 候选术语抽取；术语表执行率与冲突检查 |
-| `scripts/trans_check.py` | 漏段、数字、引用、公式、否定、限定、未译、长度比、术语逐段检查 |
+| `scripts/trans_check.py` | 漏段、数字、引用、公式、否定、限定、未译、长度比、术语逐段检查；表格行列数、数字/缺失值单元格逐格核对，表格整表未译；术语冲突 |
 | `scripts/assemble.py` | 拼装双语对照 Markdown 和对齐 JSON |
 | `scripts/batch.py` | 按批次打印待译文本（已保护占位符）和本批必须使用的术语 |
 | `scripts/common/probe.py` | 盘点输入、识别 output_contract、探测工具，写 result.json 骨架 |
@@ -53,8 +53,8 @@ python3 scripts/common/verify_quotes.py; python3 scripts/common/finalize.py
 ## 自查方法
 - 每个检查脚本把结果写到 `$CASE_WORK_DIR/checks/*.json`（`ok`、`counts`、`issues`），`finalize.py` 汇总进 `result.json.self_check`。
 - `verify_quotes.py` 保证结果里的每条原文短引都能在原文中逐字找到。
-- `references/` 里有字段说明、规则表和评分表，`examples/` 有最小调用示例（**示例输出仅为说明接口，不是正式案例结果**）。
+- `references/rubric.md` 是评分对照表（题面考察点 → 证据位置），`examples/` 有最小调用示例（**示例输出仅为说明接口，不是正式案例结果**）。
 
 ## 维护
-- 版本见 `SKILL.md` 头部 `metadata.version`；改动记录见仓库提交历史。
+- 版本见 `SKILL.md` 头部 `metadata.version`；改动记录见 `CHANGELOG.md`。
 - 问题反馈与改进：在作品仓库提 issue，附上 `result.json.self_check` 和 `checks/` 里的报告。

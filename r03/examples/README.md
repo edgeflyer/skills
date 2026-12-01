@@ -4,13 +4,13 @@
 > 模型负责的判断步骤（如逐句核验、翻译、写作）在示例中用预先写好的样例数据代替。
 
 ## 输入
-`input/` 下：glossary.json, trans.json, units.jsonl
+`input/` 下：glossary.json, trans.json, units-jsonl.txt
 
 ## 调用步骤
 ```bash
 export CASE_INPUT_DIR=$PWD/examples/input CASE_WORK_DIR=/tmp/r03-work CASE_OUTPUT_DIR=/tmp/r03-out
 S=$PWD/scripts; W=$CASE_WORK_DIR
-python3 $S/segment.py --units $CASE_INPUT_DIR/units.jsonl --out $W/segments.json --max-words 30
+python3 $S/segment.py --units $CASE_INPUT_DIR/units-jsonl.txt --out $W/segments.json --max-words 30
 python3 $S/mask.py mask --segments $W/segments.json --out $W/masked.json
 python3 $S/batch.py --segments $W/segments.json --masked $W/masked.json --glossary $CASE_INPUT_DIR/glossary.json --batch B01
 python3 $S/trans_check.py --segments $W/segments.json --translations $CASE_INPUT_DIR/trans.json --glossary $CASE_INPUT_DIR/glossary.json --report $W/checks/trans_check.json
