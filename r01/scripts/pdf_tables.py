@@ -32,7 +32,10 @@ except ImportError:
     pdfplumber = None
 
 
-TABLE_CAPTION = re.compile(r"^(?:Table\s+\d+|表\s*\d+)(?!\d)", re.IGNORECASE)
+# 编号后紧跟小写单词或中文引述动词的是正文句（"Table 1 lists …"、"表1 列出了 …"），不当作表题注
+TABLE_CAPTION = re.compile(r"^(?:Table\s+\d+|表\s*\d+)(?!\d)(?!(?-i:[a-z]?\s+[a-z]))"
+                           r"(?!\s*(?:展示|显示|表明|给出|列出|列举|比较|对比|总结|汇总|概括|说明|描述|呈现|反映|"
+                           r"记录|所示|可见|中|为|是|和|与|及|、))", re.IGNORECASE)
 TABLE_END = re.compile(r"^(?:Notes?\s*[:.]|注\s*[:：]|Fig(?:ure)?\.?\s+\d+|图\s*\d+)", re.IGNORECASE)
 NUMERIC_CELL = re.compile(r"[<>≤≥≈±$\s+−\-\d.,%eE]+")
 

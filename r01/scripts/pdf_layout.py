@@ -78,12 +78,74 @@ def write_json(path, value):
     write_text(path, json.dumps(value, ensure_ascii=False, indent=2) + "\n")
 
 
+HYPHEN_VOCAB = set()  # 本文档行内出现过的词（小写，含词内连字符）；main() 抽取后填充
+# 没有文档证据时：这些词作前件、后半又不是词尾残片，就当复合词保留连字符（low-frequency、cross-sectional）
+COMPOUND_HEADS = {"low", "high", "well", "self", "long", "short", "large", "small", "full", "half", "one", "two",
+                  "three", "four", "five", "first", "second", "third", "fine", "coarse", "open", "closed", "cross",
+                  "state", "model", "user", "real", "left", "right", "end", "data", "time", "single", "double",
+                  "zero"}
+SUFFIX_FRAGMENTS = {"ing", "ings", "ed", "led", "er", "ers", "est", "ly", "al", "ally", "age", "ages", "ary", "ful",
+                    "less", "ness", "ment", "ments", "tion", "tions", "ity", "ities", "ous", "ive", "able", "ible",
+                    "ance", "ence", "ism", "ist", "ists", "ize", "ized", "izes", "ise", "ised", "ises", "ling",
+                    "lings"}
+SUFFIX_STARTS = ("ering", "ening", "ation", "ition", "ization", "isation", "istic", "ically", "ness", "ment")
+SOLID_WORDS = {"highlight", "highlights", "highlighted", "highlighting", "highway", "highways", "longitude",
+               "longitudes", "longitudinal", "longitudinally", "crossover", "crossovers",
+               "shortcoming", "shortcomings", "wellbeing", "endpoint", "endpoints", "database", "databases",
+               "dataset", "datasets", "timeline", "timelines", "timestamp", "timestamps", "timescale", "timescales"}
+# 右半只向前看、不吞进匹配，连续几行都以连字符结尾时每一处都能单独判断
+LINE_BREAK_HYPHEN = re.compile(r"(\w*(?:-\w+)*)-[ \t]*\r?\n[ \t]*(?=(\w+(?:-\w+)*))")
+
+
+def keep_hyphen(left, right):
+    """行尾连字符属于复合词本身（low-frequency）还是排版断字（inter-polation）。
+
+    依次看：文档里别处写过带连字符的形式 → 保留；写过合写的形式 → 删除；断点前后已经是连字符
+    复合词（state-of- / the-art）或前半以数字结尾（5-fold、10-year、CO2-based）→ 保留；
+    前半是常见复合词前件且后半不是词尾残片 → 保留；其余删除。
+    """
+    joined, compound = (left + right).lower(), (left + "-" + right).lower()
+    if compound in HYPHEN_VOCAB:
+        return True
+    if joined in HYPHEN_VOCAB or joined in SOLID_WORDS:
+        return False
+    if "-" in left or "-" in right or left[-1].isdigit():
+        return True
+    tail = right.lower()
+    return (left.lower() in COMPOUND_HEADS and tail not in SUFFIX_FRAGMENTS
+            and not tail.startswith(SUFFIX_STARTS))
+
+
 def dehyphenate(text):
-    return re.sub(
-        r"-[ \t]*\r?\n[ \t]*([^\W\d_])",
-        lambda match: match[1] if match[1].islower() else match[0],
-        text,
-    )
+    """处理行尾连字符：后接小写时判断是复合词还是断字；后接大写或数字（COVID-19、Navier-Stokes）时保留连字符、
+    直接接上；连字符前面不是词（如行尾单独的破折号）时不动。"""
+    def join(match):
+        left, right = match[1], match[2]
+        if not left:
+            return match[0]
+        if right[0].islower():
+            return left + ("-" if keep_hyphen(left, right) else "")
+        return left + "-"
+    return LINE_BREAK_HYPHEN.sub(join, text)
+
+
+def build_vocabulary(pages):
+    """收集各行内部出现的词（行尾被断开的半个词也会进来，但不影响判断）。"""
+    words = set()
+    for _, blocks in pages:
+        for block in blocks:
+            for text in [line.text for line in block.lines] or [block.text]:
+                words.update(word.lower() for word in re.findall(r"[^\W\d_]+(?:-[^\W\d_]+)*", text))
+    return words
+
+
+def refresh_text(pages):
+    """词表填好后按逐行原文重算各块文字，让行尾连字符的判断用上全文证据。"""
+    for _, blocks in pages:
+        for block in blocks:
+            if block.lines and block.kind != "table":
+                fresh = block_from_lines(block.lines)
+                block.text, block.markup = fresh.text, fresh.markup
 
 
 def normalize_text(text):
@@ -143,6 +205,7 @@ class Line:
     size: Optional[float] = None
     bold: bool = False
     note_marker: bool = False
+    markup: Optional[str] = None  # 上下标写成 ^{…}/_{…} 的文本；没有上下标时为 None
 
 
 @dataclass
@@ -159,10 +222,16 @@ class Block:
     spanning: bool = False
     ocr_conf: Optional[float] = None
     split_before: bool = False
+    markup: Optional[str] = None
 
 
-CAPTION = re.compile(r"^(?:Figure\s+\d+|Fig\.\s*\d+|Table\s+\d+|[图表]\s*\d+)", re.IGNORECASE)
-TABLE_CAPTION = re.compile(r"^(?:Table\s+\d+|表\s*\d+)", re.IGNORECASE)
+# 编号后紧跟小写单词或中文引述动词的是正文句（"Figure 1 shows …"、"Table 2 lists …"、"图1 展示了 …"、
+# "表1 列出了 …"），不是题注
+CJK_SENTENCE = r"(?!\s*(?:展示|显示|表明|给出|列出|列举|比较|对比|总结|汇总|概括|说明|描述|呈现|反映|绘出|记录|所示|可见|中|为|是|和|与|及|、))"
+NOT_SENTENCE = r"(?!\d)(?!(?-i:[a-z]?\s+[a-z]))" + CJK_SENTENCE
+CAPTION = re.compile(r"^(?:Figure\s+\d+|Fig\.\s*\d+|Table\s+\d+|[图表]\s*\d+)" + NOT_SENTENCE, re.IGNORECASE)
+TABLE_CAPTION = re.compile(r"^(?:Table\s+\d+|表\s*\d+)" + NOT_SENTENCE, re.IGNORECASE)
+FIGURE_CAPTION = re.compile(r"^(?:Figure|Fig\.|图)\s*\d", re.IGNORECASE)
 NOTE_MARKER = re.compile(r"^[†‡*§¶⁰¹²³⁴⁵⁶⁷⁸⁹]")
 NUMBERED = re.compile(r"^(?P<number>\d+(?:\.\d+)*|[IVXLCDM]+\.|[A-Z]\.)(?:[.)]?\s+|[、）]\s*)")
 PAGE_NUMBER = re.compile(r"(?:page\s+)?[-–—]?\s*\d+\s*[-–—]?", re.IGNORECASE)
@@ -184,12 +253,98 @@ SECTION_NAMES = REFERENCE_NAMES | {
 def block_from_lines(lines, kind="paragraph", ocr_conf=None):
     ordered = sorted(lines, key=lambda line: (line.bbox[1], line.bbox[0]))
     fonts = [line.size for line in ordered if line.size is not None]
+    markup = None
+    if any(line.markup for line in ordered):
+        markup = flatten_lines("\n".join(line.markup or line.text for line in ordered))
     return Block(
         bbox=union_bbox(line.bbox for line in ordered),
         text=flatten_lines("\n".join(line.text for line in ordered)), lines=ordered,
         size=max(fonts) if fonts else None, bold=any(line.bold for line in ordered), kind=kind,
-        ocr_conf=ocr_conf,
+        ocr_conf=ocr_conf, markup=markup,
     )
+
+
+SCRIPT_CHARS = set("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎†‡§¶*,")
+
+
+def script_markup(item):
+    """按字号和基线还原上下标：比本行主字号小、基线上移的写成 ^{…}，下移的写成 _{…}。
+
+    主字号取本行字符最多的字号（不取最大字号，避免大号求和、积分符号把正文误判成上下标）；
+    本身已是 Unicode 上下标或脚注符号的片段不再加标记。没有上下标时返回 None。
+    """
+    direction = item.get("dir", (1.0, 0.0))
+    spans = [span for span in item["spans"] if span["text"].strip()]
+    if len(spans) < 2 or abs(direction[1]) > 0.01:
+        return None
+    weight = Counter()
+    for span in spans:
+        weight[round(span["size"], 1)] += len(span["text"].strip())
+    main = weight.most_common(1)[0][0]
+    baseline = median(span["origin"][1] for span in spans if abs(span["size"] - main) <= 0.1 * main)
+    pieces, found = [], False
+    for span in item["spans"]:
+        text = span["text"]
+        offset = span["origin"][1] - baseline
+        mark = None
+        if (text.strip() and span["size"] <= 0.85 * main and abs(offset) >= 0.12 * main
+                and not set(text.strip()) <= SCRIPT_CHARS):
+            mark = "^" if offset < 0 else "_"
+            found = True
+        if pieces and pieces[-1][0] == mark and mark is not None:
+            pieces[-1][1] += text
+        else:
+            pieces.append([mark, text])
+    if not found:
+        return None
+    out = ""
+    for mark, text in pieces:
+        if mark is None:
+            out += text
+        else:
+            core = text.strip()
+            lead, trail = text[:len(text) - len(text.lstrip())], text[len(text.rstrip()):]
+            out += "{}{}{{{}}}{}".format(lead, mark, core, trail)
+    return out.strip()
+
+
+def word_markup(words):
+    """pdftotext -bbox-layout 的逐词版本：词框高度代替字号，底边减 0.21 倍词高估算基线。
+
+    比本行主词高矮到 0.8 倍以下且基线偏移超过 0.1 倍主词高的词算上下标；
+    上下标和紧挨着它的词之间不加空格（pdftotext 会在字号变化处断词）。没有上下标时返回 None。
+    """
+    items = []
+    for word in words:
+        text = (word.text or "").strip()
+        if text:
+            x0, y0, x1, y1 = (float(word.get(key)) for key in ("xMin", "yMin", "xMax", "yMax"))
+            items.append((text, x0, x1, y1 - y0, y1 - 0.21 * (y1 - y0)))
+    if len(items) < 2:
+        return None
+    weight = Counter()
+    for text, _, _, height, _ in items:
+        weight[round(height, 1)] += len(text)
+    main = weight.most_common(1)[0][0]
+    baseline = median(base for _, _, _, height, base in items if abs(height - main) <= 0.1 * main)
+    out, found, previous = "", False, None  # previous = (mark, x1)
+    for text, x0, x1, height, base in items:
+        mark = None
+        if (height <= 0.8 * main and abs(base - baseline) >= 0.1 * main
+                and not set(text) <= SCRIPT_CHARS):
+            mark = "^" if base < baseline else "_"
+            found = True
+        if previous is not None:
+            touching = x0 - previous[1] < 0.15 * main
+            if mark is not None and previous[0] == mark:
+                out = out[:-1] + ("" if touching else " ") + text + "}"
+                previous = (mark, x1)
+                continue
+            if not (touching and (mark is not None or previous[0] is not None)):
+                out += " "
+        out += "{}{{{}}}".format(mark, text) if mark else text
+        previous = (mark, x1)
+    return out if found else None
 
 
 def pdf_line(item):
@@ -202,7 +357,7 @@ def pdf_line(item):
     bold = bool(largest["flags"] & 16) or "bold" in largest["font"].lower()
     first = spans[0]
     note_marker = bool(first["flags"] & 1 and re.match(r"\d", first["text"].lstrip()))
-    return Line(tuple(item["bbox"]), text, largest["size"], bold, note_marker)
+    return Line(tuple(item["bbox"]), text, largest["size"], bold, note_marker, script_markup(item))
 
 
 def fitz_blocks(page, width):
@@ -294,7 +449,8 @@ def extract_poppler(pdf, args, parser, command, process_page):
                         len(words) >= 2 and (words[0].text or "").isdigit()
                         and float(words[0].get("yMax")) < float(words[1].get("yMax")) - 0.2 * (bounds[3] - bounds[1])
                     )
-                    lines.append(Line(bounds, text, bounds[3] - bounds[1], note_marker=note_marker))
+                    lines.append(Line(bounds, text, bounds[3] - bounds[1], note_marker=note_marker,
+                                      markup=word_markup(words)))
             if lines:
                 blocks.append(block_from_lines(lines))
         raw = "\n".join(line.text for block in blocks for line in block.lines)
@@ -560,6 +716,8 @@ def join_equation_numbers(blocks, width):
         if candidates:
             expression = max(candidates, key=lambda block: block.bbox[2])
             expression.text += " " + number.text
+            if expression.markup:
+                expression.markup += " " + number.text
             expression.bbox = union_bbox((expression.bbox, number.bbox))
             paired.add(id(number))
     return [block for block in blocks if id(block) not in paired]
@@ -795,11 +953,11 @@ def split_references(block):
     for start, end in zip(cuts, cuts[1:]):
         bounds = [box for left, right, box in offsets if left < end and start < right]
         yield replace(block, text=flatten_lines(native[start:end]),
-                      bbox=union_bbox(bounds) if bounds else block.bbox)
+                      bbox=union_bbox(bounds) if bounds else block.bbox, markup=None)
 
 
 def make_units(pdf, pages):
-    result = []
+    result, layout = [], []
     section = None
     in_references = False
     for info, blocks in pages:
@@ -826,18 +984,162 @@ def make_units(pdf, pages):
                         "loc": {"type": "pdf_block", "value": location}}
                 if part.level is not None:
                     unit["level"] = part.level
+                if part.markup and part.markup != part.text:
+                    unit["text_markup"] = part.markup
                 if info["ocr_used"]:
                     unit.update(ocr=True, ocr_conf=part.ocr_conf)
                 result.append(unit)
-    return result
+                layout.append((part.band, part.column, part.size,
+                               part.lines[0].bbox[0] if part.lines else part.bbox[0]))
+    mark_figure_text(result, {info["page"]: info["height"] for info, _ in pages})
+    return result, link_continuations(result, layout)
+
+
+NUMBER_TOKEN = re.compile(r"[-−+]?\d+(?:[.,]\d+)*%?")
+# 图表注释、关键词这类带引导词的行是正文的一部分，不是图内标签
+NOT_LABEL = re.compile(r"^\s*(?:key\s*words?|index\s+terms|notes?|sources?|abbreviations?|"
+                       r"注|关键词|关键字|资料来源|来源)\s*[:：.]", re.IGNORECASE)
+
+
+def label_like(text):
+    """像图内标签：不超过 60 个字符，且词数不超过 6 个或一半以上是数字刻度；成句的（≥3 个词并以句号结尾）不算。
+    含汉字的按字数算：不超过 15 个字符且不以句末标点结尾。“Note:”“Keywords:”“注：”开头的不算。"""
+    words = text.split()
+    if not words or len(text) > 60 or NOT_LABEL.match(text):
+        return False
+    if any(is_cjk(char) for char in text):
+        return len(text) <= 15 and not text.rstrip().endswith(("。", "！", "？", "；", ".", "!", "?"))
+    if len(words) >= 3 and text.rstrip().endswith((".", "!", "?", "。", "！", "？")):
+        return False
+    numbers = sum(bool(NUMBER_TOKEN.fullmatch(word)) for word in words)
+    return len(words) <= 6 or 2 * numbers >= len(words)
+
+
+def mark_figure_text(units, heights=None):
+    """图题注旁连续的短块（坐标轴刻度、图例、图内标签）标成 figure_text，不再算正文段落。
+
+    先从图题注沿阅读顺序往前看（题注在图下方的常见排法）：同一页、在题注上方、和题注在水平方向
+    有重叠、像标签的正文块，遇到第一个不满足的块就停。上方一块都没有时，再沿阅读顺序往后看
+    题注下方的块（题注在图上方的排法），条件相同。
+    距离有上限：和已标出部分（起初是题注）的空隙超过页高 15%、或离题注超过页高一半就停，
+    免得图是纯位图时越过整张图，把页顶的短行（如 “Received …”）当成图内文字。
+    """
+    heights = heights or {}
+
+    def take(caption, candidates, above):
+        left, right = caption["bbox"][0], caption["bbox"][2]
+        edge = caption["bbox"][1] if above else caption["bbox"][3]
+        height = heights.get(caption["page"]) or 842
+        near = edge  # 已标出部分离题注最远的那条边
+        rows = []  # 已标出的图内文字所在的行：和它们同一行的块（如刻度旁的坐标轴名）不要求和题注水平重叠
+        for block in candidates:
+            if block["kind"] == "figure_text":
+                continue
+            box = block["bbox"]
+            if above:
+                beside, gap, reach = box[3] <= edge + 2, near - box[3], edge - box[1]
+            else:
+                beside, gap, reach = box[1] >= edge - 2, box[1] - near, box[3] - edge
+            in_row = any(min(box[3], bottom) - max(box[1], top) > 0.5 * min(box[3] - box[1], bottom - top)
+                         for top, bottom in rows)
+            if (block["kind"] != "paragraph" or block["page"] != caption["page"] or not beside
+                    or gap > 0.15 * height or reach > 0.5 * height
+                    or (min(box[2], right) <= max(box[0], left) and not in_row) or not label_like(block["text"])):
+                break
+            block["kind"] = "figure_text"
+            block["figure_caption"] = caption["unit_id"]
+            rows.append((box[1], box[3]))
+            near = min(near, box[1]) if above else max(near, box[3])
+        return len(rows)
+
+    for i, caption in enumerate(units):
+        if caption["kind"] != "caption" or not FIGURE_CAPTION.match(caption["text"]):
+            continue
+        if not take(caption, reversed(units[:i]), above=True):
+            take(caption, units[i + 1:], above=False)
+
+
+PASS_OVER = {"header_footer", "footnote"}  # 续接时可以跨过的块（页眉页脚、脚注）
+FLOATS = {"caption", "table", "figure_text"}  # 插在段落中间的浮动体（图表题注、表格、图内文字）
+
+
+def continues_sentence(first, second):
+    """前块不以句末标点结束、后块以小写西文开头（中文：前后都是汉字且前块没有句末标点）。"""
+    tail = first.rstrip().rstrip("\"'”’)）]】")
+    head = second.lstrip("\"'“‘（(")[:1]
+    if not tail or not head or tail.endswith(PARAGRAPH_END) or LIST_START.match(second):
+        return False
+    if head.isalpha() and head.islower():
+        return True
+    return is_cjk(tail[-1]) and is_cjk(head) and tail[-1] not in "。！？；：" and head not in "。！？；：、，"
+
+
+def link_continuations(units, layout):
+    """把被栏底、页底或浮动体截断的同一段落连起来：前块写 continues_in，后块写 continued_from。
+
+    只连两个正文段落，中间只允许页眉页脚、脚注和图表题注/表格/图内文字；两块必须换了页、换了栏，
+    或者中间隔着浮动体（同栏相邻的段落已由 merge_paragraphs 处理）；字号相同；
+    前块至少 40 个字符（排除图内坐标轴标签之类的短块）；后块首行没有缩进（首行缩进是新段落的开头）。
+    """
+    column_left = {}
+    for unit, (band, column, _, _) in zip(units, layout):
+        if unit["kind"] == "paragraph":
+            key = (unit["page"], band, column)
+            column_left[key] = min(column_left.get(key, unit["bbox"][0]), unit["bbox"][0])
+    links = []
+    for i, first in enumerate(units):
+        if first["kind"] != "paragraph" or len(first["text"]) < 40:
+            continue
+        floats, j = False, i + 1
+        while j < len(units) and units[j]["kind"] in PASS_OVER | FLOATS:
+            floats = floats or units[j]["kind"] in FLOATS
+            j += 1
+        if j == len(units):
+            continue
+        second = units[j]
+        (band_a, column_a, size_a, _), (band_b, column_b, size_b, start_b) = layout[i], layout[j]
+        moved = first["page"] != second["page"] or (band_a, column_a) != (band_b, column_b) or floats
+        indent = start_b - column_left.get((second["page"], band_b, column_b), start_b)
+        if (second["kind"] != "paragraph" or "continued_from" in second or not moved
+                or (size_a and size_b and abs(size_a - size_b) >= 0.5)
+                or indent > 0.8 * (size_b or 10)
+                or not continues_sentence(first["text"], second["text"])):
+            continue
+        first["continues_in"], second["continued_from"] = second["unit_id"], first["unit_id"]
+        links.append({"from": first["unit_id"], "to": second["unit_id"],
+                      "pages": [first["page"], second["page"]],
+                      "break": "page" if first["page"] != second["page"] else ("float" if floats else "column"),
+                      "joint": first["text"][-40:] + " ‖ " + second["text"][:40]})
+    return links
 
 
 def markdown(units):
-    parts = []
+    """续接的段落合并成一段，前面依次写出每一段来源的锚点；连续的图内文字合成一行引用，不混进正文。"""
+    by_id = {unit["unit_id"]: unit for unit in units}
+    parts, figure_run = [], []
+
+    def flush_figure_text():
+        if figure_run:
+            parts.append("<!-- {} 图内文字 -->\n> 图内文字：{}".format(
+                " ".join(unit["unit_id"] for unit in figure_run),
+                " ｜ ".join(unit.get("text_markup") or unit["text"] for unit in figure_run)))
+            figure_run.clear()
+
     for block in units:
-        kind, content = block["kind"], block["text"]
-        if kind == "header_footer":
+        kind, content = block["kind"], block.get("text_markup") or block["text"]
+        if kind == "header_footer" or block.get("continued_from"):
             continue
+        if kind == "figure_text":
+            figure_run.append(block)
+            continue
+        flush_figure_text()
+        anchors = ["<!-- {} -->".format(block["unit_id"])]
+        following = block.get("continues_in")
+        while following:
+            part = by_id[following]
+            anchors.append("<!-- {} 续接 {} -->".format(following, part["continued_from"]))
+            content = flatten_lines(content + "\n" + (part.get("text_markup") or part["text"]))
+            following = part.get("continues_in")
         if kind == "title":
             content = "# " + content
         elif kind == "heading":
@@ -847,7 +1149,8 @@ def markdown(units):
         elif kind == "equation":
             fence = "\x60" * max([3] + [len(run) + 1 for run in re.findall(r"\x60+", content)])
             content = "{}text\n{}\n{}".format(fence, content, fence)
-        parts.append("<!-- {} -->\n{}".format(block["unit_id"], content))
+        parts.append("\n".join(anchors) + "\n" + content)
+    flush_figure_text()
     return "\n\n".join(parts) + ("\n" if parts else "")
 
 
@@ -898,6 +1201,8 @@ def main():
     pdf = args.pdf.resolve()
     issues = []
     pages = extract_pages(pdf, args, parser, issues)
+    HYPHEN_VOCAB.update(build_vocabulary(pages))
+    refresh_text(pages)
     mark_headers(pages)
     body_size = body_font_size(pages)
     for index, (info, blocks) in enumerate(pages):
@@ -905,7 +1210,7 @@ def main():
         mark_footnotes(info, blocks, body_size)
         pages[index] = info, join_equation_numbers(blocks, info["width"])
     mark_kinds(pages, body_size)
-    units = make_units(pdf, pages)
+    units, continuations = make_units(pdf, pages)
     metadata = [info for info, _ in pages]
     write_text(args.out_dir / "blocks.jsonl",
                "".join(json.dumps(unit, ensure_ascii=False) + "\n" for unit in units))
@@ -914,10 +1219,15 @@ def main():
     counts = {"pages": len(pages), "blocks": len(units),
               "by_kind": dict(Counter(unit["kind"] for unit in units)),
               "unreadable_pages": sum(info["unreadable"] is not None for info in metadata),
-              "ocr_pages": sum(info["ocr_used"] for info in metadata)}
-    write_report(args.report, "pdf_layout", counts, issues)
-    print("{} 页、{} 块，{} 页不可读 → {}".format(
-        counts["pages"], counts["blocks"], counts["unreadable_pages"], args.out_dir))
+              "ocr_pages": sum(info["ocr_used"] for info in metadata),
+              "continuations": len(continuations),
+              "script_markup_blocks": sum("text_markup" in unit for unit in units)}
+    write_report(args.report, "pdf_layout", counts, issues, continuations=continuations)
+    print("{} 页、{} 块，{} 页不可读；{} 处跨页/跨栏续接，{} 块带上下标标记 → {}".format(
+        counts["pages"], counts["blocks"], counts["unreadable_pages"], counts["continuations"],
+        counts["script_markup_blocks"], args.out_dir))
+    for link in continuations:
+        print("  续接 {from} → {to}（{break}）：{joint}".format(**link))
 
 
 if __name__ == "__main__":

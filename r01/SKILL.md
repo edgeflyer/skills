@@ -2,7 +2,7 @@
 name: literature-pdf-parsing
 description: 科研文献 PDF 解析。把真实论文 PDF（单栏、双栏、多栏、跨页表格、公式、扫描页）解析成按原版面顺序排列、逐字保真、结构化的结果：标题、作者单位、摘要、章节层级、段落、图表题注、表格（行列与单元格）、公式及编号、脚注、参考文献；每个区块都指回页码和坐标，读不出的部分如实标注。用于 PDF 转结构化文本、阅读顺序修复、表格抽取、公式与特殊字符保真、扫描件 OCR 等任务。
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # 文献文档解析
@@ -61,10 +61,12 @@ python3 $S/common/result_tool.py deliver $W/r01/tables --desc "每张表的 CSV"
 ### 2. 质量核对（逐页看问题，不逐字重写）
 先看 pdf_audit 的 stdout 和 `pages.json`，按问题逐项处理：
 - `LOW_COVERAGE`（某页提取覆盖率 <90%）：`pdftotext -layout -f N -l N PDF - | head -80` 对照，找漏掉的内容（旋转文字、文本框、页边注）；在 `coverage_gaps` 字段记录页码、位置和漏掉的原文（这是对照来源，不作为 quote 证据）。
-- 跨页/跨栏续接的段落：在 blocks 里给前一块加 `continues_in`、后一块加 `continued_from`（互指 unit_id），document.md 中合并为一段并保留两个锚点。
+- 跨页/跨栏续接：pdf_layout 已自动互链（前块没有句末标点、后块以小写西文或汉字接着写且首行不缩进，中间只隔页眉页脚、脚注或图表），前块写 `continues_in`、后块写 `continued_from`，document.md 已合并成一段并保留两个锚点；stdout 的"续接"行和 `checks/pdf_layout.json` 的 `continuations` 列出每处接缝。逐条读接缝是否通顺；漏连（如后块以大写专有名词开头）或误连（如不缩进排版里前段恰好没写句号、下一段以小写开头）时，改 blocks 这两个字段和 document.md，并 `note change`。
+- 行尾连字符：脚本已按本文档用词判断——别处写过 `multi-scale` 就保留连字符，`low-`/`cross-`/`state-of-` 这类复合词保留，`inter-`/`polation` 这类排版断字合并，连字符前是数字（`5-fold`）或后面是大写、数字（`COVID-19`）保留。抽查时在 document.md 里搜可疑的连写词（如 `lowfrequency`、`multistep`），对照 `pdftotext -f N -l N PDF -` 的原行；与原文不符时改 `text` 并 `note change`。
 - 阅读顺序：用 `show_units.py --page N --no-text` 看块序，再抽查相邻块是否连贯（左栏末尾应接右栏开头，跨页段落应接下一页）。发现串栏时，在 `order_corrections` 字段写"第 N 页块 X 应在块 Y 之后，依据：坐标"，并在 document.md 中调整对应段落的位置。
 - 表格：核对 n_rows×n_cols、表头、合并单元格、续表（`continued_from`）；单元格错位时依据坐标（`pdftotext -bbox-layout -f N -l N`）修正 tables.json 并写 change_log。表格是图片时标 `image_table`，不编造单元格。
-- 公式：保留原字符（希腊字母、上下标、运算符）和公式编号；无法可靠还原的写进 `unreadable_regions`。
+- 公式：块的 `text_markup` 已按字号和基线把上下标写成 `η_{t}`、`p_{a,t}`、`n^{−1}`（`text` 仍是提取器原文，上下标在里面被压平成 `ηt`、`n−1`）。`equations` 的表达式以 `text_markup` 为准，不要把 `n^{−1}` 读成 n−1；PyMuPDF 按字号和基线判断，pdftotext 后端按词框高度和底边判断，两者结果一致；没有 `text_markup` 的公式块（OCR 页，或公式里确实没有上下标）对照 `pdftotext -bbox-layout -f N -l N` 的词框高度核对。保留希腊字母、运算符和公式编号；无法可靠还原的写进 `unreadable_regions`。
+- 题注和图内文字：只有编号后接标点、大写词或括号的才是题注（`Figure 1. …`、`Fig. 2 Water …`、`Table 1 (continued)`、`图 2. …`）；“Figure 1 shows …”“Table 2 lists …”“图1 展示了…”“表1 列出了…”这种正文句是 `paragraph`，留在正文里。图题注旁（题注在图下方时看上方，在图上方时看下方）的坐标轴刻度、图例、图内标签标成 `figure_text`（带 `figure_caption` 指向题注；“Note:”“Keywords:”“注：”开头的行和离题注很远的块不算），document.md 里合成题注前的一行“图内文字”引用，不混进正文。用 `show_units.py --kind caption,figure_text` 抽查；把正文误标成图内文字或漏标的，改 `kind` 并 `note change`。
 - 有表格、公式的页面补渲染预览：`python3 $S/render_pages.py PDF --pages 5,7 --dpi 90 --out-dir $W/r01/previews` 后重新 deliver previews。能查看图片时可对照预览，不能时以坐标和 pdftotext 为准，不要声称"已看图确认"。
 
 ### 3. 扫描页和异常
@@ -77,7 +79,7 @@ python3 $S/common/result_tool.py deliver $W/r01/tables --desc "每张表的 CSV"
 - `document_meta`：页数、各页栏数、是否扫描、是否加密、使用的解析后端（取自 pages.json）
 - `structure`：标题、作者与单位、摘要、章节树（层级、编号、起止区块和页码）——用 `show_units.py --kind title,heading` 获取后整理
 - `blocks`：按阅读顺序的区块列表（已在第 1 步写入）
-- `tables`、`figures`（题注+页码+位置）、`equations`（编号+原文+页码）、`footnotes`、`references`
+- `tables`、`figures`（题注、页码、位置，以及 `figure_caption` 指向它的图内文字块 unit_id）、`equations`（编号、原文 `text`、带上下标的 `text_markup`、unit_id、页码和 bbox）、`footnotes`、`references`
 - `unreadable_regions`、`coverage`（每页覆盖率，取自 pdf_audit 报告）、`order_corrections`、`coverage_gaps`
 
 ## 异常处置

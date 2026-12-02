@@ -27,7 +27,7 @@ python3 scripts/common/verify_quotes.py; python3 scripts/common/finalize.py
 ## 脚本
 | 脚本 | 作用 |
 |---|---|
-| `scripts/pdf_layout.py` | 版面解析：栏识别、阅读顺序、页眉页脚、标题层级、题注、参考文献、公式、断词合并、OCR 降级 |
+| `scripts/pdf_layout.py` | 版面解析：栏识别、阅读顺序、页眉页脚、标题层级、题注、参考文献、公式、断词合并（复合词保留连字符）、OCR 降级；跨页/跨栏续接段落自动互链（`continues_in`/`continued_from`，首行缩进的新段落不连）；按字号和基线还原上下标（`text_markup`，如 `η_{t}`、`n^{−1}`）；“Figure 1 shows …”“图1 展示了…”这类正文句不当题注，图内坐标轴和标签标成 `figure_text`（题注在图上方或下方都行） |
 | `scripts/pdf_tables.py` | 表格抽取（PyMuPDF find_tables / pdfplumber），题注匹配，跨页续表合并 |
 | `scripts/pdf_audit.py` | 逐页覆盖率、重复块、顺序缺口、不可读页、表格行列一致性 |
 | `scripts/render_pages.py` | 页面渲染为 PNG，供人工或模型核对 |
@@ -54,5 +54,5 @@ python3 scripts/common/verify_quotes.py; python3 scripts/common/finalize.py
 - `references/` 里有字段说明、规则表和评分表，`examples/` 有最小调用示例（**示例输出仅为说明接口，不是正式案例结果**）。
 
 ## 维护
-- 版本见 `SKILL.md` 头部 `metadata.version`；改动记录见仓库提交历史。
+- 版本见 `SKILL.md` 头部 `metadata.version`；每版改了什么、为什么改见 `CHANGELOG.md`。
 - 问题反馈与改进：在作品仓库提 issue，附上 `result.json.self_check` 和 `checks/` 里的报告。
