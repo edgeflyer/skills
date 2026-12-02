@@ -1,0 +1,5 @@
+#!/bin/sh
+# 离线重放图谱查询（只需 Python 3 标准库）：在本目录运行 sh run_queries.sh
+# 用 kg_query.py 在 graph.json 上重新执行 queries.json，并与已交付的 queries_results.json 逐项比较。
+cd "$(dirname "$0")" || exit 1
+python3 kg_query.py --graph graph.json --queries queries.json --out "${TMPDIR:-/tmp}/kg_query.rerun.json" --expect queries_results.json

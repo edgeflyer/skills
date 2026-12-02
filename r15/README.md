@@ -27,9 +27,9 @@ python3 scripts/common/verify_quotes.py; python3 scripts/common/finalize.py
 ## 脚本
 | 脚本 | 作用 |
 |---|---|
-| `scripts/kg_corpus.py` | 自适应解析多篇语料，按篇分来源、核对哈希和 XML 段落 ID |
+| `scripts/kg_corpus.py` | 自适应解析多篇语料（JSON/JATS 按内容识别），按篇分来源；输出 `source_audit.json`：DOI 身份、manifest 哈希、出版方 XML 与正文逐段比对、汇总索引归属 |
 | `scripts/kg_build.py` | 节点/边/对齐的完整性与证据校验，派生 is_instance_of 边，禁止页码字段 |
-| `scripts/kg_query.py` | match / neighbors / path / shared_concepts 四类查询的执行器 |
+| `scripts/kg_query.py` | match / neighbors / path / shared_concepts 四类查询的执行器；`--write-runner` 生成离线重放脚本，`--expect` 与已交付结果逐项比较 |
 | `scripts/kg_export.py` | 导出 GraphML/CSV/DOT 与渲染预览 |
 | `scripts/common/probe.py` | 盘点输入、识别 output_contract、探测工具，写 result.json 骨架 |
 | `scripts/common/source_index.py` | 把 PDF/MD/TeX/DOCX/HTML/JATS/JSON/CSV 切成带定位的原文单元 units.jsonl |
@@ -51,8 +51,8 @@ python3 scripts/common/verify_quotes.py; python3 scripts/common/finalize.py
 ## 自查方法
 - 每个检查脚本把结果写到 `$CASE_WORK_DIR/checks/*.json`（`ok`、`counts`、`issues`），`finalize.py` 汇总进 `result.json.self_check`。
 - `verify_quotes.py` 保证结果里的每条原文短引都能在原文中逐字找到。
-- `references/` 里有字段说明、规则表和评分表，`examples/` 有最小调用示例（**示例输出仅为说明接口，不是正式案例结果**）。
+- `references/rubric.md` 是评分表（题面考察点对应到交付物里可核对的文件或字段），节点、边、对齐、查询的字段格式见 `SKILL.md`；`examples/` 有最小调用示例（**示例输出仅为说明接口，不是正式案例结果**）。
 
 ## 维护
-- 版本见 `SKILL.md` 头部 `metadata.version`；改动记录见仓库提交历史。
+- 版本见 `SKILL.md` 头部 `metadata.version`；每版改了什么、为什么改见 `CHANGELOG.md`。
 - 问题反馈与改进：在作品仓库提 issue，附上 `result.json.self_check` 和 `checks/` 里的报告。

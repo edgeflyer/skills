@@ -29,6 +29,30 @@ FILE_KEYS = ("file", "files", "filename", "file_name", "path", "material", "mate
              "source_file", "publisher_file", "publisher_xml", "json", "xml", "json_file", "xml_file",
              "jats", "jats_file", "file_path", "material_json")
 TRANSLATION = str.maketrans("‘’“”‐‑‒–—−", "''\"\"------")
+SUFFIX_FORMATS = {".json": "json", ".xml": "xml", ".nxml": "xml", ".jats": "xml"}
+NOT_STRUCTURED = {".pdf", ".md", ".markdown", ".docx", ".doc", ".png", ".jpg", ".jpeg", ".gif",
+                  ".tif", ".tiff", ".svg", ".zip", ".gz", ".tar", ".csv", ".tsv", ".bib", ".ris",
+                  ".tex", ".py", ".sh"}
+
+
+def file_format(path):
+    """JSON or XML, judged by content; .json/.xml suffixes are trusted (renamed copies such as *.txt are sniffed)."""
+    suffix = path.suffix.lower()
+    if suffix in SUFFIX_FORMATS:
+        return SUFFIX_FORMATS[suffix]
+    if suffix in NOT_STRUCTURED:
+        return None
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(4096)
+    except OSError:
+        return None
+    head = head.decode("utf-8", errors="ignore").lstrip("﻿ \t\r\n")
+    if head.startswith("<?xml") or re.match(r"<(?:!DOCTYPE\s+)?[A-Za-z][\w:.-]*[\s>/]", head):
+        return "xml"
+    if head[:1] in ("{", "["):
+        return "json"
+    return None
 
 
 def read_text(path):
@@ -164,8 +188,8 @@ def source_aliases(entries, sources):
 
 def file_names(value):
     if isinstance(value, str):
-        if Path(value).suffix.lower() in (".json", ".xml"):
-            yield value
+        if value.strip() and len(value) <= 255 and "\n" not in value:
+            yield value.strip()
     elif isinstance(value, list):
         for item in value:
             yield from file_names(item)
@@ -178,8 +202,9 @@ def file_names(value):
 def associate_files(root, entries, sources):
     manifest = root / "corpus-manifest.json"
     aggregate = root / "material.json"
-    files = [path for path in sorted(root.rglob("*"))
-             if path.is_file() and path.suffix.lower() in (".json", ".xml") and path not in (manifest, aggregate)]
+    formats = {path: file_format(path) for path in sorted(root.rglob("*"))
+               if path.is_file() and path not in (manifest, aggregate)}
+    files = [path for path, kind in formats.items() if kind]
     relative = {path.relative_to(root).as_posix(): path for path in files}
     basenames = defaultdict(list)
     for path in files:
@@ -202,7 +227,7 @@ def associate_files(root, entries, sources):
             if index < len(sources) and role in path.name.casefold():
                 assigned.setdefault(path, sources[index]["source_id"])
                 break
-    return assigned
+    return assigned, {path: formats[path] for path in assigned}
 
 
 def json_paragraphs(value, section=None, refs=None, inherited=(None, None), in_array=False, *, root=False):
@@ -233,7 +258,18 @@ def json_paragraphs(value, section=None, refs=None, inherited=(None, None), in_a
             yield from json_paragraphs(child, section, refs, inherited, in_array=True)
 
 
-def xml_paragraphs(file):
+def xml_document(file):
+    """Parse a JATS file once: (paragraphs, DOI from article-meta)."""
+    def tag(element):
+        return element.tag.rsplit("}", 1)[-1]
+
+    root = ET.parse(file).getroot()
+    doi = next(("".join(element.itertext()).strip() for element in root.iter()
+                if tag(element) == "article-id" and (element.get("pub-id-type") or "").casefold() == "doi"), None)
+    return list(xml_paragraphs(root)), doi or None
+
+
+def xml_paragraphs(root):
     def tag(element):
         return element.tag.rsplit("}", 1)[-1]
 
@@ -249,7 +285,21 @@ def xml_paragraphs(file):
         for child in element:
             yield from visit(child, section)
 
-    yield from visit(ET.parse(file).getroot(), None)
+    yield from visit(root, None)
+
+
+def same_text(first, second):
+    """Equal after normalization; whitespace-insensitive so linearized sub/superscripts still compare."""
+    first, second = normalize(first), normalize(second)
+    return first == second or "".join(first.split()) == "".join(second.split())
+
+
+def own_doi(content):
+    for block in metadata_blocks(content):
+        for name in METADATA_KEYS["doi"]:
+            if isinstance(block.get(name), str) and block[name].strip():
+                return block[name].strip()
+    return None
 
 
 def make_unit(source, paragraph, file, text, section, heading=False):
@@ -269,22 +319,33 @@ def remember_json(units, unit, counts, issues):
                "kept_file": earlier["source_file"], "other_file": unit["source_file"]})
 
 
-def collect_xml(json_units, files, source, counts):
+def collect_xml(json_units, documents, source, counts, check):
     supplements = defaultdict(list)
     seen = set(json_units)
-    for path in files:
+    xml_ids = set()
+    for path, paragraphs in documents:
         pending = []
-        for paragraph, text, section in xml_paragraphs(path):
+        for paragraph, text, section in paragraphs:
             counts["xml_paragraphs"] += 1
+            check["paragraphs"] += 1
+            xml_ids.add(paragraph)
             if paragraph in json_units:
                 counts["xml_matched"] += 1
+                check["same_id"] += 1
+                if same_text(json_units[paragraph]["text"], text):
+                    check["text_equal"] += 1
+                else:
+                    check["text_differ"].append(paragraph)
                 supplements[paragraph].extend(pending)
                 pending = []
             elif paragraph not in seen:
                 seen.add(paragraph)
+                check["xml_only"].append(paragraph)
                 unit = make_unit(source, paragraph, path, text, section)
                 pending.append(dict(unit, from_xml=True))
         supplements[None].extend(pending)
+    if documents:
+        check["json_only"] = [paragraph for paragraph in json_units if paragraph not in xml_ids]
 
     for paragraph, unit in json_units.items():
         yield from supplements.get(paragraph, ())
@@ -309,7 +370,8 @@ def record_hash(source, file, root, issues):
 
 def build_corpus(args):
     root = args.input_dir
-    entries = manifest_entries(json.loads(read_text(root / "corpus-manifest.json")))
+    manifest = json.loads(read_text(root / "corpus-manifest.json"))
+    entries = manifest_entries(manifest)
     sources = []
     for index, entry in enumerate(entries, 1):
         source = dict.fromkeys(METADATA_KEYS)
@@ -318,23 +380,35 @@ def build_corpus(args):
         sources.append(source)
     if len({source["source_id"] for source in sources}) != len(sources):
         raise ValueError("manifest 中的来源 ID 重复")
+    manifest_dois = {source["source_id"]: source["doi"] for source in sources}
 
     counts = {"sources": len(sources), "units": 0, "by_source": {}, "xml_paragraphs": 0,
               "xml_matched": 0, "text_mismatches": 0}
     issues = []
-    assigned = associate_files(root, entries, sources)
+    assigned, formats = associate_files(root, entries, sources)
     json_units = {source["source_id"]: {} for source in sources}
     source_files = defaultdict(list)
-    xml_files = defaultdict(list)
+    xml_documents = defaultdict(list)
+    declared_dois = defaultdict(list)
 
     by_id = {source["source_id"]: source for source in sources}
     for path, identifier in assigned.items():
         source_files[identifier].append(path)
-        if path.suffix.lower() == ".xml":
-            xml_files[identifier].append(path)
+        relative = path.relative_to(root).as_posix()
+        try:
+            if formats[path] == "xml":
+                paragraphs, doi = xml_document(path)
+                xml_documents[identifier].append((path, paragraphs))
+                declared_dois[identifier].append((relative, doi))
+                continue
+            content = json.loads(read_text(path))
+        except (ET.ParseError, ValueError) as exc:
+            code = "XML_PARSE_FAILED" if formats[path] == "xml" else "JSON_PARSE_FAILED"
+            issue(issues, "warn", code, "材料文件无法解析，已跳过：{}".format(" ".join(str(exc).split())[:120]),
+                  {"source_id": identifier, "file": relative})
             continue
-        content = json.loads(read_text(path))
         source = by_id[identifier]
+        declared_dois[identifier].append((relative, own_doi(content)))
         for metadata in metadata_blocks(content):
             fill_metadata(source, metadata, ("doi", "title", "authors", "license"))
         for paragraph, text, section, heading, _ in json_paragraphs(content):
@@ -342,45 +416,154 @@ def build_corpus(args):
             remember_json(json_units[identifier], unit, counts, issues)
 
     aggregate = root / "material.json"
+    aggregate_audit = None
+    aggregate_checks = {}
+    content = None
     if aggregate.is_file():
-        content = json.loads(read_text(aggregate))
+        try:
+            content = json.loads(read_text(aggregate))
+        except ValueError as exc:
+            issue(issues, "warn", "JSON_PARSE_FAILED", "汇总索引无法解析，已跳过，只用逐篇文件：{}".format(
+                " ".join(str(exc).split())[:120]), {"file": "material.json"})
+            aggregate_audit = {"file": "material.json", "parse_error": True}
+    if content is not None:
+        aggregate_audit = {"file": "material.json", "root_doi": None, "root_title": None,
+                           "root_metadata_belongs_to": None, "paragraphs_by_source": {},
+                           "paragraphs_without_source": 0}
         if isinstance(content, dict) and any(key in content for key in ("doi", "DOI", "title", "authors", "author")):
             fill_metadata(sources[0], content, ("doi", "title", "authors"))
             issue(issues, "info", "ROOT_METADATA_FIRST_SOURCE_ONLY", "汇总材料的根级元数据只归第一篇",
                   {"source_id": sources[0]["source_id"]})
+            aggregate_audit.update(root_doi=own_doi(content), root_title=first_text(content, METADATA_KEYS["title"]),
+                                   root_metadata_belongs_to=sources[0]["source_id"])
         refs = source_aliases(entries, sources)
         for paragraph, text, section, heading, (identifier, reference) in json_paragraphs(content, refs=refs, root=True):
             if identifier is None:
+                aggregate_audit["paragraphs_without_source"] += 1
                 issue(issues, "warn", "PARAGRAPH_SOURCE_UNKNOWN", "汇总段落缺少可确认的来源",
                       {"paragraph_id": paragraph, "source_reference": reference})
                 continue
             if aggregate not in source_files[identifier]:
                 source_files[identifier].append(aggregate)
+            check = aggregate_checks.setdefault(identifier, {"paragraphs": 0, "text_equal": 0,
+                                                             "text_differ": [], "only_in_index": []})
+            check["paragraphs"] += 1
+            earlier = json_units[identifier].get(paragraph)
+            if earlier is None:
+                check["only_in_index"].append(paragraph)
+            elif same_text(earlier["text"], text):
+                check["text_equal"] += 1
+            else:
+                check["text_differ"].append(paragraph)
             unit = make_unit(identifier, paragraph, aggregate, text, section, heading)
             remember_json(json_units[identifier], unit, counts, issues)
+        aggregate_audit["paragraphs_by_source"] = {key: value["paragraphs"] for key, value in aggregate_checks.items()}
 
     units = []
+    audits = []
     for source in sources:
         identifier = source["source_id"]
         files = source_files[identifier]
         named_files = [path for path in files if path != aggregate]
-        material = next((path for path in named_files if path.suffix.lower() == ".json"),
+        material = next((path for path in named_files if formats.get(path) == "json"),
                         named_files[0] if named_files else None)
         record_hash(source, material, root, issues)
-        discovered = list(collect_xml(json_units[identifier], xml_files[identifier], identifier, counts))
+        xml_check = {"files": [path.relative_to(root).as_posix() for path, _ in xml_documents[identifier]],
+                     "paragraphs": 0, "same_id": 0, "text_equal": 0, "text_differ": [], "xml_only": [], "json_only": []}
+        discovered = list(collect_xml(json_units[identifier], xml_documents[identifier], identifier, counts, xml_check))
         source["files"] = [path.relative_to(root).as_posix() for path in files]
         source["paragraphs"] = len(discovered)
         counts["by_source"][identifier] = len(discovered)
+        if not discovered:
+            issue(issues, "warn", "SOURCE_EMPTY", "这一篇没有可用段落（文件缺失或无法解析）", {"source_id": identifier})
+        if xml_check["text_differ"]:
+            issue(issues, "warn", "XML_TEXT_DIFFERS", "出版方 XML 与正文 JSON 同 ID 段落文本不同",
+                  {"source_id": identifier, "paragraph_ids": xml_check["text_differ"][:20]})
         for unit in discovered:
             unit["order"] = len(units)
             units.append(unit)
+        audits.append(source_audit_entry(source, manifest_dois[identifier], declared_dois[identifier],
+                                         material and material.relative_to(root).as_posix(),
+                                         xml_check if xml_check["files"] else None,
+                                         aggregate_checks.get(identifier), issues))
     counts["units"] = len(units)
+    counts["hash_mismatch"] = sum(source["hash_ok"] is False for source in sources)
+
+    if aggregate_audit and aggregate_audit.get("root_doi") and manifest_dois[sources[0]["source_id"]]:
+        aggregate_audit["root_doi_matches_first_source"] = (
+            source_key(aggregate_audit["root_doi"]) == source_key(manifest_dois[sources[0]["source_id"]]))
+    audit = {"manifest": "corpus-manifest.json",
+             "corpus_id": first_text(manifest, ("corpus_id", "id", "name")) if isinstance(manifest, dict) else None,
+             "locator_rule": "证据位置用组织方段落 ID（paragraph_id）；材料不含 PDF 页码，page 一律为 null",
+             "aggregate_index": aggregate_audit, "sources": audits,
+             "issues": sorted({item["code"] for item in issues if item["severity"] != "info"})}
 
     write_atomic(args.out_units, "".join(json.dumps(unit, ensure_ascii=False, allow_nan=False) + "\n" for unit in units))
     write_json(args.out_sources, sources)
+    write_json(args.out_audit, audit)
     report_check("kg_corpus", args.report, counts, issues)
+    for entry in audits:
+        print("来源 {}：{}".format(entry["source_id"], entry["assessment"]))
     print("原文单元 {}".format(args.out_units))
     print("来源 {}".format(args.out_sources))
+    print("来源核验 {}（写进契约里的来源核验字段）".format(args.out_audit))
+
+
+def source_audit_entry(source, manifest_doi, declared, material, xml_check, aggregate_check, issues):
+    """One verifiable record per paper: identity, hash, publisher-XML cross-check, aggregate-index check."""
+    if source["hash_ok"] is True:
+        hash_status = "match"
+    elif source["hash_ok"] is False:
+        hash_status = "mismatch"
+    else:
+        hash_status = "unverified" if source.get("sha256_expected") else "not_declared"
+    file_dois = {name: doi for name, doi in declared if doi}
+    if not manifest_doi or not file_dois:
+        identity = "not_checked"
+    elif all(source_key(doi) == source_key(manifest_doi) for doi in file_dois.values()):
+        identity = "consistent"
+    else:
+        identity = "conflict"
+        issue(issues, "warn", "IDENTITY_CONFLICT", "文件内 DOI 与 manifest 不一致",
+              {"source_id": source["source_id"], "manifest_doi": manifest_doi, "file_doi": file_dois})
+
+    parts = [{"match": "{} 的 SHA-256 与 manifest 一致",
+              "mismatch": "{} 的 SHA-256 与 manifest 登记值不符，不能确认是登记的那一版字节",
+              "unverified": "无法核对 {} 的哈希（缺文件或预期值）",
+              "not_declared": "manifest 未登记 {} 的哈希"}[hash_status].format(material or "材料文件")]
+    if identity == "consistent":
+        parts.append("文件内 DOI 与 manifest 一致")
+    elif identity == "conflict":
+        parts.append("文件内 DOI 与 manifest 不一致")
+    if xml_check:
+        text = "出版方 XML {}/{} 个同 ID 段落与正文文本一致".format(xml_check["text_equal"], xml_check["same_id"])
+        if xml_check["text_differ"]:
+            text += "，不一致：" + "、".join(xml_check["text_differ"][:8])
+        if xml_check["xml_only"]:
+            text += "，仅 XML 有 {} 段（已补入索引）".format(len(xml_check["xml_only"]))
+        if xml_check["json_only"]:
+            text += "，仅 JSON 有 {} 段".format(len(xml_check["json_only"]))
+        parts.append(text)
+        if hash_status == "mismatch" and xml_check["same_id"] and not xml_check["text_differ"]:
+            parts.append("正文已用出版方 XML 逐段交叉核对，证据可按 paragraph_id 复核")
+    if aggregate_check:
+        text = "汇总索引里 {} 段归本篇".format(aggregate_check["paragraphs"])
+        compared = aggregate_check["paragraphs"] - len(aggregate_check["only_in_index"])
+        if compared:
+            text += "，{}/{} 段与逐篇文件一致".format(aggregate_check["text_equal"], compared)
+        if aggregate_check["text_differ"]:
+            text += "，不一致：" + "、".join(aggregate_check["text_differ"][:8])
+        if aggregate_check["only_in_index"]:
+            text += "，{} 段只在汇总索引里（证据取自索引）".format(len(aggregate_check["only_in_index"]))
+        parts.append(text)
+    return {"source_id": source["source_id"], "doi": source.get("doi"), "title": source.get("title"),
+            "authors": source.get("authors"), "license": source.get("license"),
+            "files": source.get("files"), "evidence_file": material, "paragraphs": source.get("paragraphs"),
+            "hash": {"file": material, "expected": source.get("sha256_expected"),
+                     "actual": source.get("sha256_actual"), "status": hash_status},
+            "identity": {"manifest_doi": manifest_doi, "file_doi": file_dois, "status": identity},
+            "publisher_xml": xml_check, "aggregate_index": aggregate_check,
+            "assessment": "；".join(parts)}
 
 
 def metadata_blocks(value):
@@ -397,8 +580,12 @@ def main():
     parser.add_argument("--out-units", type=Path, default=work / "units.jsonl")
     parser.add_argument("--out-sources", type=Path, default=work / "sources.json")
     parser.add_argument("--report", type=Path, default=work / "checks" / "kg_corpus.json")
+    parser.add_argument("--out-audit", type=Path, default=None,
+                        help="来源核验对象（身份、哈希、出版方 XML 逐段比对），默认与 --out-sources 同目录的 source_audit.json")
     args = parser.parse_args()
-    if len({path.resolve() for path in (args.out_units, args.out_sources, args.report)}) != 3:
+    if args.out_audit is None:
+        args.out_audit = args.out_sources.parent / "source_audit.json"
+    if len({path.resolve() for path in (args.out_units, args.out_sources, args.report, args.out_audit)}) != 4:
         parser.error("输出文件和报告的路径必须各不相同")
     try:
         build_corpus(args)

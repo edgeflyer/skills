@@ -5,12 +5,17 @@ from collections import defaultdict, deque
 import json
 import os
 from pathlib import Path
+import shlex
 import sys
 import tempfile
 
 
 OPERATIONS = ("match", "neighbors", "path", "shared_concepts")
 FILTERS = ("node_id", "label_contains", "type", "scope", "source_id")
+SPEC_KEYS = {"match": ("head", "relation", "relations", "tail"),
+             "neighbors": ("node", "depth", "relation", "relations"),
+             "path": ("from", "to", "max_hops", "relation", "relations"),
+             "shared_concepts": ("sources",)}
 MISSING = object()
 
 
@@ -59,6 +64,13 @@ def matching_nodes(nodes, spec):
     if not isinstance(spec, dict) or set(spec).difference(FILTERS):
         raise ValueError("无效的节点过滤器：{}".format(spec))
     return [key for key, node in nodes.items() if matches(node, spec)]
+
+
+def spec_relations(spec):
+    """relation / relations are accepted as synonyms in every operation."""
+    if spec.get("relation") is not None and spec.get("relations") is not None:
+        raise ValueError("relation 和 relations 只能写一个")
+    return parse_relations(spec.get("relations", spec.get("relation")))
 
 
 def parse_relations(value):
@@ -156,7 +168,7 @@ class KnowledgeGraph:
     def match(self, spec, edge_where):
         heads = set(matching_nodes(self.nodes, spec.get("head", {})))
         tails = set(matching_nodes(self.nodes, spec.get("tail", {})))
-        relations = parse_relations(spec.get("relation"))
+        relations = spec_relations(spec)
         if not heads:
             return [], "没有节点匹配 head 过滤条件"
         if not tails:
@@ -167,7 +179,7 @@ class KnowledgeGraph:
         related = [edge for edge in outgoing
                    if relations is None or edge.get("relation") in relations]
         if not related:
-            return [], "有 head 节点但没有 relation={} 的边".format(spec.get("relation"))
+            return [], "有 head 节点但没有 relation={} 的边".format(spec.get("relations", spec.get("relation")))
         results = [
             {"edge": edge, "head": self.nodes[edge["head"]], "tail": self.nodes[edge["tail"]]}
             for edge in related if edge["tail"] in tails
@@ -180,7 +192,7 @@ class KnowledgeGraph:
     def neighbors(self, spec, edge_where):
         starts = matching_nodes(self.nodes, spec.get("node", {}))
         depth = nonnegative_depth(spec.get("depth", 1), "depth")
-        relations = parse_relations(spec.get("relations"))
+        relations = spec_relations(spec)
         if not starts:
             return [], "没有节点匹配 node 过滤条件"
 
@@ -213,6 +225,7 @@ class KnowledgeGraph:
         starts = matching_nodes(self.nodes, spec.get("from", {}))
         goals = set(matching_nodes(self.nodes, spec.get("to", {})))
         limit = nonnegative_depth(spec.get("max_hops", 3), "max_hops")
+        relations = spec_relations(spec)
         if not starts:
             return [], "没有节点匹配 from 过滤条件"
         if not goals:
@@ -227,11 +240,15 @@ class KnowledgeGraph:
             if distance == limit:
                 continue
             for neighbor, index in self.adjacency[key]:
-                if neighbor not in prior and matches_edge(self.edges[index], edge_where):
+                edge = self.edges[index]
+                if relations is not None and edge.get("relation") not in relations:
+                    continue
+                if neighbor not in prior and matches_edge(edge, edge_where):
                     prior[neighbor] = (key, index)
                     queue.append((neighbor, distance + 1))
         reason = "from 与 to 匹配的节点之间在 {} 跳内没有路径".format(limit)
-        return [], reason + ("（应用 edge_where 后）" if edge_where else "")
+        filters = [text for text, used in (("relations", relations is not None), ("edge_where", edge_where)) if used]
+        return [], reason + ("（应用 {} 后）".format(" 和 ".join(filters)) if filters else "")
 
     def trace_path(self, destination, prior):
         current = destination
@@ -275,6 +292,10 @@ class KnowledgeGraph:
             raise ValueError("每项查询需要恰好一个查询对象")
         operation = keys[0]
         spec = row[operation]
+        unknown = sorted(set(spec).difference(SPEC_KEYS[operation]))
+        if unknown:
+            raise ValueError("{} 查询不认识的键：{}（可用：{}）".format(
+                operation, "、".join(unknown), "、".join(SPEC_KEYS[operation])))
         edge_where = row.get("edge_where", {})
         group_by = row.get("group_by")
         if not isinstance(edge_where, dict) or not all(all(path.split(".")) for path in edge_where):
@@ -296,7 +317,7 @@ class KnowledgeGraph:
                 nodes, edges = item["nodes"], item["edges"]
             add_evidence(evidence, edges, "edge_id")
             add_evidence(evidence, nodes, "node_id")
-        response = {"query_id": row["query_id"], "question": row["question"],
+        response = {"query_id": row.get("query_id"), "question": row.get("question"),
                     "spec": {operation: spec}, "n_results": len(results), "results": results,
                     "evidence": list(evidence.values()), "empty_reason": reason}
         if "edge_where" in row:
@@ -307,24 +328,98 @@ class KnowledgeGraph:
         return response
 
 
+RUNNER = """#!/bin/sh
+# 离线重放图谱查询（只需 Python 3 标准库）：在本目录运行 sh {runner}
+# 用 kg_query.py 在 {graph} 上重新执行 {queries}，并与已交付的 {results} 逐项比较。
+cd "$(dirname "$0")" || exit 1
+python3 kg_query.py --graph {graph_q} --queries {queries_q} --out "${{TMPDIR:-/tmp}}/kg_query.rerun.json" --expect {results_q}
+"""
+
+
+def compare(results, expected_path):
+    """Return labels of positions whose rerun differs from the delivered results file (order-sensitive)."""
+    expected = json.loads(read_text(expected_path))
+    current = json.loads(json.dumps(results, ensure_ascii=False))
+    if not isinstance(expected, list):
+        return ["(文件不是查询结果数组)"]
+    differ = []
+    for index in range(max(len(current), len(expected))):
+        mine = current[index] if index < len(current) else None
+        theirs = expected[index] if index < len(expected) else None
+        if mine != theirs:
+            row = mine if isinstance(mine, dict) else theirs
+            label = row.get("query_id") if isinstance(row, dict) else None
+            differ.append(str(label if label is not None else "#{}".format(index + 1)))
+    return differ
+
+
+def run_queries(graph, queries):
+    """Run each query on its own: a bad definition becomes an error row instead of aborting the rest."""
+    results, failed, seen, duplicates = [], [], set(), []
+    for position, row in enumerate(queries, 1):
+        identifier = row.get("query_id") if isinstance(row, dict) else None
+        if identifier is None:
+            identifier = "#{}".format(position)
+        key = json.dumps(identifier, ensure_ascii=False, sort_keys=True)
+        if key in seen:
+            duplicates.append(str(identifier))
+        seen.add(key)
+        try:
+            if not isinstance(row, dict):
+                raise ValueError("查询需要 JSON 对象")
+            results.append(graph.query(row))
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            reason = " ".join(str(exc).split()) or type(exc).__name__
+            failed.append((str(identifier), reason))
+            results.append({"query_id": identifier, "question": row.get("question") if isinstance(row, dict) else None,
+                            "spec": row if isinstance(row, dict) else None, "n_results": 0, "results": [],
+                            "evidence": [], "empty_reason": None, "error": "查询定义无效：" + reason})
+    return results, failed, duplicates
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--graph", type=Path, required=True)
     parser.add_argument("--queries", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--expect", type=Path,
+                        help="与已交付的查询结果文件逐项比较，不一致时退出码为 1（离线重放核对）")
+    parser.add_argument("--write-runner", type=Path,
+                        help="写一个 run_queries.sh：放在交付目录里，用相对路径重放查询并与已交付结果比较")
     args = parser.parse_args()
     try:
         graph = KnowledgeGraph(json.loads(read_text(args.graph)))
         queries = json.loads(read_text(args.queries))
         if not isinstance(queries, list):
             raise ValueError("queries 需要 JSON 数组")
-        results = [graph.query(row) for row in queries]
+        results, failed, duplicates = run_queries(graph, queries)
         write_json(args.out, results)
         limit = 19 if len(results) > 20 else len(results)
         for row in results[:limit]:
-            print("{} {}".format(" ".join(str(row["query_id"]).split()), row["n_results"]))
+            status = "失败：" + row["error"] if row.get("error") else row["n_results"]
+            print("{} {}".format(" ".join(str(row["query_id"]).split()), status))
         if len(results) > limit:
             print("其余 {} 条查询见 {}".format(len(results) - limit, args.out))
+        if duplicates:
+            print("警告：query_id 重复 {}，请改成唯一编号（重放按顺序比对）".format("、".join(duplicates[:10])))
+        if failed:
+            print("有 {} 条查询定义无效，已在结果里标 error，其余照常执行；改好 queries.json 后重跑本命令".format(len(failed)))
+        if args.write_runner:
+            write_atomic(args.write_runner, RUNNER.format(
+                runner=args.write_runner.name, graph=args.graph.name, queries=args.queries.name,
+                results=args.out.name, graph_q=shlex.quote(args.graph.name),
+                queries_q=shlex.quote(args.queries.name), results_q=shlex.quote(args.out.name)))
+            print("重放脚本 {}（与 kg_query.py、{}、{}、{} 一起交付）".format(
+                args.write_runner, args.graph.name, args.queries.name, args.out.name))
+        if queries and len(failed) == len(queries):
+            print("kg_query: 全部查询定义都无效，见 {}".format(args.out), file=sys.stderr)
+            return 1
+        if args.expect:
+            differ = compare(results, args.expect)
+            if differ:
+                print("重放不一致：{} 与 {} 不同".format("、".join(differ[:10]), args.expect.name))
+                return 1
+            print("重放一致：{} 个查询的结果与 {} 相同".format(len(results), args.expect.name))
     except Exception as exc:
         print("kg_query: " + " ".join(str(exc).split()), file=sys.stderr)
         return 1

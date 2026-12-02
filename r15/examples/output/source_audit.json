@@ -1,0 +1,62 @@
+{
+  "manifest": "corpus-manifest.json",
+  "corpus_id": null,
+  "locator_rule": "证据位置用组织方段落 ID（paragraph_id）；材料不含 PDF 页码，page 一律为 null",
+  "aggregate_index": {
+    "file": "material.json",
+    "root_doi": "10.1000/p1",
+    "root_title": "Paper One",
+    "root_metadata_belongs_to": "primary",
+    "paragraphs_by_source": {
+      "primary": 1,
+      "secondary": 1
+    },
+    "paragraphs_without_source": 0,
+    "root_doi_matches_first_source": true
+  },
+  "sources": [
+    {
+      "source_id": "primary",
+      "doi": "10.1000/p1",
+      "title": "Paper One",
+      "authors": [
+        "A. Author"
+      ],
+      "license": "CC-BY-4.0",
+      "files": [
+        "primary-material.json",
+        "material.json"
+      ],
+      "evidence_file": "primary-material.json",
+      "paragraphs": 3,
+      "hash": {
+        "file": "primary-material.json",
+        "expected": "da6cbd94935df6351fec32d1cbc043f35aa839b7b189e6115ecf3c2651ffaadc",
+        "actual": "da6cbd94935df6351fec32d1cbc043f35aa839b7b189e6115ecf3c2651ffaadc",
+        "status": "match"
+      },
+      "identity": {
+        "manifest_doi": "10.1000/p1",
+        "file_doi": {
+          "primary-material.json": "10.1000/p1"
+        },
+        "status": "consistent"
+      },
+      "publisher_xml": null,
+      "aggregate_index": {
+        "paragraphs": 1,
+        "text_equal": 1,
+        "text_differ": [],
+        "only_in_index": []
+      },
+      "assessment": "primary-material.json 的 SHA-256 与 manifest 一致；文件内 DOI 与 manifest 一致；汇总索引里 1 段归本篇，1/1 段与逐篇文件一致"
+    },
+    {
+      "source_id": "secondary",
+      "doi": "10.1000/p2",
+      "title": "Paper Two",
+      "authors": [
+        "B. Writer"
+      ],
+
+…（示例截断：原文件共 109 行）

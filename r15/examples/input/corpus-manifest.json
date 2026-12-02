@@ -20,6 +20,7 @@
    ],
    "license": "CC-BY-4.0",
    "file": "secondary-material.json",
+   "publisher_xml": "secondary-publisher-xml.txt",
    "sha256": "54708e7255c368e0d646a553c6cd4d9b1aba3a96396bb72c0e0cb67aa3280da2"
   }
  ]

@@ -145,8 +145,11 @@ def check_evidence(row, where, required, units, counts, issues):
             issue(issues, "error", "LOCATOR_NOT_FOUND", "证据缺少可定位的段落", location)
             continue
         source, paragraph, quote = (item.get(key) for key in ("source_id", "paragraph_id", "quote"))
-        if "edge_id" in where and nonempty_text(row.get("source_id")) and source != row["source_id"]:
-            issue(issues, "error", "SOURCE_MISMATCH", "边与证据的 source_id 不一致", location)
+        if nonempty_text(row.get("source_id")) and source != row["source_id"]:
+            what = "边" if "edge_id" in where else "节点"
+            issue(issues, "error", "SOURCE_MISMATCH",
+                  "{}与证据的 source_id 不一致（实例只能引自己那篇；跨篇的写到 concept 节点或 source_id 为 null 的跨篇边）".format(what),
+                  location)
         candidates = ()
         if nonempty_text(source) and nonempty_text(paragraph):
             candidates = units.get((source, paragraph), ())
@@ -169,17 +172,34 @@ def check_enums(row, enums, where, issues):
             issue(issues, "error", "BAD_ENUM", "{} 的值非法".format(key), where)
 
 
-def alignment_pairs(alignment, issues):
+def alignment_pairs(alignment, index, issues):
     pairs = set()
+    if not isinstance(alignment, list):
+        issue(issues, "error", "BAD_ALIGNMENT", "alignment 需要 JSON 数组", {})
+        return pairs
     for position, record in enumerate(alignment, 1):
+        if not isinstance(record, dict):
+            issue(issues, "error", "BAD_ALIGNMENT", "对齐记录需要 JSON 对象", {"alignment_index": position})
+            continue
         target = record.get("into")
         where = {"node_id": target, "alignment_index": position}
         check_enums(record, {"decision": ("merge", "not_merge")}, where, issues)
         if record.get("decision") == "merge" and not nonempty_text(record.get("basis")):
             issue(issues, "error", "ALIGNMENT_NO_BASIS", "合并决定缺少依据", where)
-        identifiers = [item for item in (record.get("nodes") or []) if nonempty_text(item)]
+        members = record.get("nodes") if isinstance(record.get("nodes"), list) else []
+        identifiers = [item for item in members if nonempty_text(item)]
         if nonempty_text(target):
             identifiers.append(target)
+        missing = [item for item in dict.fromkeys(identifiers) if item not in index]
+        if missing:
+            issue(issues, "error", "ALIGNMENT_UNKNOWN_NODE", "对齐记录引用了不存在的节点：{}".format("、".join(missing)),
+                  where)
+        sources = {index[item].get("source_id") for item in members if nonempty_text(item) and item in index
+                   and index[item].get("scope") == "instance"}
+        if (record.get("decision") == "merge" and len(sources) > 1 and nonempty_text(target) and target in index
+                and index[target].get("scope") != "concept"):
+            issue(issues, "error", "ALIGNMENT_INSTANCE_MERGE",
+                  "不同论文的实例不能并成一个实例：into 必须是 concept 节点，两边实例用 instance_of 指向它", where)
         pairs.update(frozenset(pair) for pair in combinations(dict.fromkeys(identifiers), 2))
     return pairs
 
@@ -254,13 +274,19 @@ def check_edges(edges, index, units, counts, issues):
                 issue(issues, "error", "DANGLING_EDGE", "{} 指向不存在的节点".format(key), where)
             else:
                 endpoints[key] = index[identifier]
-        if len(endpoints) == 2 and edge.get("relation") not in CROSS_SOURCE_RELATIONS:
+        if len(endpoints) == 2:
             head, tail = endpoints["head"], endpoints["tail"]
-            if (head.get("scope") == tail.get("scope") == "instance" and
-                    nonempty_text(head.get("source_id")) and nonempty_text(tail.get("source_id")) and
-                    head["source_id"] != tail["source_id"]):
+            crosses = (head.get("scope") == tail.get("scope") == "instance" and
+                       nonempty_text(head.get("source_id")) and nonempty_text(tail.get("source_id")) and
+                       head["source_id"] != tail["source_id"])
+            if crosses and edge.get("relation") not in CROSS_SOURCE_RELATIONS:
                 counts["cross_source_edges"] += 1
                 issue(issues, "warn", "CROSS_SOURCE_EDGE", "关系连接两个不同来源的 instance 节点", where)
+            elif crosses and source is not None and len(matched_sources) < 2:
+                counts["cross_source_edges"] += 1
+                issue(issues, "warn", "CROSS_SOURCE_SINGLE_EVIDENCE",
+                      "跨篇 {} 边只有 {} 一篇的证据：若是两篇报告相互印证或冲突，source_id 写 null、两篇各引一句；"
+                      "若确是 {} 作者自己的比较陈述，可保留".format(edge.get("relation"), source, source), where)
 
 
 def frequencies(rows, key):
@@ -283,7 +309,7 @@ def build(args):
     issues = []
     index = index_records(nodes, "node_id", issues)
     edge_index = index_records(edges, "edge_id", issues)
-    pairs = alignment_pairs(alignment, issues)
+    pairs = alignment_pairs(alignment, index, issues)
     derived = check_nodes(nodes, index, edge_index, pairs, units, counts, issues)
     check_edges(edges, index, units, counts, issues)
     edges.extend(derived)
