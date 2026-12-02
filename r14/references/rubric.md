@@ -8,7 +8,7 @@
 | 考察点 | 题面要求 | 本 Skill 的做法 | 证据位置 | 自评（达到/部分/未达到） |
 |---|---|---|---|---|
 | 拆得细 | 一段结论能否被拆成若干条各自可判断真假的断言，而不是把整段话塞进一个字段。 | 一条断言一个关系，并列/对比/分别句拆开，共同条件复制到每条；ATOMICITY_SUSPECT 提示 | assertions.jsonl；checks/np_check.json | |
-| 对得上 | 每条断言能否找到真正支撑它的最小证据片段，并且片段的原文位置可被指出。 | 最短支撑原文，引文逐字核对，数字必须出现在证据中，限定词与确定性一致 | evidence；np_check 的 quotes_matched、NUMBER_NOT_IN_EVIDENCE | |
+| 对得上 | 每条断言能否找到真正支撑它的最小证据片段，并且片段的原文位置可被指出。 | 最短支撑原文，引文逐字核对，数字必须出现在证据中，表内数值按表/行/列逐格核对，限定词与确定性一致 | evidence（含 table 定位）；np_check 的 quotes_matched、table_cells_verified、NUMBER_NOT_IN_EVIDENCE | |
 | 追得回 | 断言、证据、论文、作者、年份、版本之间的链路是否完整，他人能否据此回到原文。 | 来源元数据只取自材料，缺 DOI 用本地 URN；provenance 图记录证据与来源 | publication_metadata；nanopubs.trig 的 provenance/pubinfo | |
 | 读得懂 | 导出的结构是否符合约定的字段与序列化形态，能否被下游程序直接解析而不需要人工清洗。 | TriG + JSON-LD 四图导出，导出前语法自检；受控关系词表 | nanopubs.trig、nanopubs.jsonld；np_check.py --dump-vocab | |
 

@@ -113,15 +113,35 @@ def source_iri(source):
     return iri("urn:local:doc:" + quote(sha, safe="")) if sha else None
 
 
+def table_cells(item):
+    """(table id, row, [columns]) of a table-cell locator, or None."""
+    table = item.get("table")
+    if not isinstance(table, dict):
+        return None
+    columns = table.get("column", table.get("columns"))
+    columns = [columns] if isinstance(columns, (str, int, float)) else columns if isinstance(columns, list) else []
+    return (table.get("id") or item.get("paragraph_id"), table.get("row"),
+            [literal(column) for column in columns if column is not None])
+
+
 def evidence_locator(item):
-    if item.get("unit_id"):
-        return item["unit_id"]
     source = item.get("source_id")
-    if source and item.get("paragraph_id"):
-        return "{}:{}".format(source, item["paragraph_id"])
-    if source and item.get("page") is not None:
-        return "{}:p{}".format(source, item["page"])
-    return None
+    if item.get("unit_id"):
+        base = item["unit_id"]
+    elif source and item.get("paragraph_id"):
+        base = "{}:{}".format(source, item["paragraph_id"])
+    elif source and item.get("page") is not None:
+        base = "{}:p{}".format(source, item["page"])
+    else:
+        base = None
+    cells = table_cells(item)
+    if cells:
+        table, row, columns = cells
+        parts = ["{}={}".format(key, literal(value)) for key, value in (("table", table), ("row", row)) if value is not None]
+        if columns:
+            parts.append("column=" + ",".join(columns))
+        base = "{}#{}".format(base or source or "", ";".join(parts))
+    return base
 
 
 def compact(value):
@@ -226,6 +246,12 @@ def make_graphs(assertion, sources, relations, args, created):
         provenance.add(node, prov + "value", item.get("quote"))
         provenance.add(node, prov + "wasDerivedFrom", document, resource=True)
         provenance.add(node, vocab + "locator", evidence_locator(item))
+        cells = table_cells(item)
+        if cells:
+            provenance.add(node, vocab + "table", cells[0])
+            provenance.add(node, vocab + "tableRow", cells[1])
+            for column in cells[2]:
+                provenance.add(node, vocab + "tableColumn", column)
         provenance.add(node, vocab + "evidenceType", item.get("evidence_type"))
         provenance.add(facts.name, prov + "wasDerivedFrom", node, resource=True)
     for key, predicate in (("attribution", "attribution"), ("confidence", "confidence"),
@@ -309,7 +335,10 @@ def export(args):
         for item in json.loads(read_text(args.check_report))["issues"]:
             if item["severity"] == "error":
                 where = item["where"]
-                if isinstance(where.get("np_id"), str) and where["np_id"].strip():
+                if item.get("code") == "DUPLICATE_NP_ID" and where.get("line") is not None:
+                    # 只跳过后出现的那条，先出现的同名断言照常按自己的问题判断
+                    invalid_lines.add(where["line"])
+                elif isinstance(where.get("np_id"), str) and where["np_id"].strip():
                     invalid_ids.add(where["np_id"])
                 elif where.get("line") is not None:
                     invalid_lines.add(where["line"])
@@ -319,11 +348,18 @@ def export(args):
     skipped = []
     unresolved = 0
     exported = 0
+    exported_ids = set()
     for line, assertion in read_jsonl(args.assertions):
         identifier = assertion.get("np_id")
         if line in invalid_lines or isinstance(identifier, str) and identifier in invalid_ids:
             skipped.append(identifier or "第 {} 行".format(line))
             continue
+        if isinstance(identifier, str) and identifier in exported_ids:
+            # 同名 np_id 会生成同名命名图，解析时两条断言会合并成一张图
+            skipped.append("{}（第 {} 行，np_id 重复）".format(identifier, line))
+            continue
+        if isinstance(identifier, str):
+            exported_ids.add(identifier)
         group, missing = make_graphs(assertion, sources, relations, args, created)
         graphs.extend(group)
         unresolved += missing

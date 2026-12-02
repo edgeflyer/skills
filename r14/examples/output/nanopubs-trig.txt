@@ -1,0 +1,62 @@
+@prefix np: <http://www.nanopub.org/nschema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix dct: <http://purl.org/dc/terms/> .
+@prefix pav: <http://purl.org/pav/> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<http://example.org/np/NP004#Head> {
+  <http://example.org/np/NP004> rdf:type np:Nanopublication .
+  <http://example.org/np/NP004> np:hasAssertion <http://example.org/np/NP004#assertion> .
+  <http://example.org/np/NP004> np:hasProvenance <http://example.org/np/NP004#provenance> .
+  <http://example.org/np/NP004> np:hasPublicationInfo <http://example.org/np/NP004#pubinfo> .
+}
+
+<http://example.org/np/NP004#assertion> {
+  <http://example.org/np/NP004#subject> rdfs:label "Drug X" .
+  <http://example.org/np/NP004#object> rdfs:label "mean systolic blood pressure" .
+  <http://example.org/np/NP004#object> <http://example.org/np/vocab#unit> "mmHg" .
+  <http://example.org/np/NP004#object> <http://example.org/np/vocab#comparison> <http://example.org/np/NP004#comparison> .
+  <http://example.org/np/NP004#comparison> <http://example.org/np/vocab#statistic> "mean" .
+  <http://example.org/np/NP004#comparison> <http://example.org/np/vocab#group> <http://example.org/np/NP004#comparison-group-1> .
+  <http://example.org/np/NP004#comparison-group-1> rdfs:label "Drug X" .
+  <http://example.org/np/NP004#comparison-group-1> <http://example.org/np/vocab#value> "132.4" .
+  <http://example.org/np/NP004#comparison> <http://example.org/np/vocab#group> <http://example.org/np/NP004#comparison-group-2> .
+  <http://example.org/np/NP004#comparison-group-2> rdfs:label "Placebo" .
+  <http://example.org/np/NP004#comparison-group-2> <http://example.org/np/vocab#value> "140.9" .
+  <http://example.org/np/NP004#subject> <http://example.org/np/vocab#decreases> <http://example.org/np/NP004#object> .
+  <http://example.org/np/NP004#claim> rdf:type rdf:Statement .
+  <http://example.org/np/NP004#claim> rdf:subject <http://example.org/np/NP004#subject> .
+  <http://example.org/np/NP004#claim> rdf:predicate <http://example.org/np/vocab#decreases> .
+  <http://example.org/np/NP004#claim> rdf:object <http://example.org/np/NP004#object> .
+  <http://example.org/np/NP004#claim> rdfs:comment "At 12 weeks, mean systolic blood pressure was 132.4 mmHg with Drug X versus 140.9 mmHg with placebo." .
+  <http://example.org/np/NP004#claim> <http://example.org/np/vocab#polarity> "positive" .
+  <http://example.org/np/NP004#claim> <http://example.org/np/vocab#modality> "observed" .
+  <http://example.org/np/NP004#claim> <http://example.org/np/vocab#condition> "timepoint: 12 weeks" .
+}
+
+<http://example.org/np/NP004#provenance> {
+  <http://example.org/np/NP004#evidence-1> rdf:type prov:Entity .
+  <http://example.org/np/NP004#evidence-1> prov:value "\"outcome\": \"Systolic blood pressure at 12 weeks (mmHg)\", \"drug\": \"132.4\", \"placebo\": \"140.9\"" .
+  <http://example.org/np/NP004#evidence-1> prov:wasDerivedFrom <https://doi.org/10.1000/xyz.2021.1> .
+  <http://example.org/np/NP004#evidence-1> <http://example.org/np/vocab#locator> "S1-t1#table=T1;row=sbp;column=drug,placebo" .
+  <http://example.org/np/NP004#evidence-1> <http://example.org/np/vocab#table> "T1" .
+  <http://example.org/np/NP004#evidence-1> <http://example.org/np/vocab#tableRow> "sbp" .
+  <http://example.org/np/NP004#evidence-1> <http://example.org/np/vocab#tableColumn> "drug" .
+  <http://example.org/np/NP004#evidence-1> <http://example.org/np/vocab#tableColumn> "placebo" .
+  <http://example.org/np/NP004#evidence-1> <http://example.org/np/vocab#evidenceType> "direct" .
+  <http://example.org/np/NP004#assertion> prov:wasDerivedFrom <http://example.org/np/NP004#evidence-1> .
+  <http://example.org/np/NP004#assertion> <http://example.org/np/vocab#attribution> "this_study" .
+  <http://example.org/np/NP004#assertion> <http://example.org/np/vocab#confidence> "high" .
+  <http://example.org/np/NP004#assertion> <http://example.org/np/vocab#confidenceBasis> "Table 1 cell values, checked cell by cell" .
+}
+
+<http://example.org/np/NP004#pubinfo> {
+  <http://example.org/np/NP004> dct:created "2026-11-27T00:00:00Z"^^xsd:dateTime .
+  <http://example.org/np/NP004> pav:version "1" .
+  <http://example.org/np/NP004> dct:source <https://doi.org/10.1000/xyz.2021.1> .
+  <https://doi.org/10.1000/xyz.2021.1> dct:title "A Trial of Drug X" .
+  <https://doi.org/10.1000/xyz.2021.1> dct:creator "Ann Lee" .
+
+…（示例截断：原文件共 196 行）

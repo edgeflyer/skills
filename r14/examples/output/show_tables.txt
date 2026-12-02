@@ -1,0 +1,7 @@
+S1-t1 | 来源 S1 | 表 T1 Table 1
+  列：outcome=Outcome (unit)；drug=Drug X；placebo=Placebo
+  行 sbp：outcome=Systolic blood pressure at 12 weeks (mmHg) | drug=132.4 | placebo=140.9
+    可原样复制的 quote："id": "sbp", "outcome": "Systolic blood pressure at 12 weeks (mmHg)", "drug": "132.4", "placebo": "140.9"
+  行 hr：outcome=Heart rate at 12 weeks (bpm) | drug=71 | placebo=72
+    可原样复制的 quote："id": "hr", "outcome": "Heart rate at 12 weeks (bpm)", "drug": "71", "placebo": "72"
+证据写法：{"source_id": …, "unit_id": "<上面的 unit_id>", "paragraph_id": "<表号>", "table": {"id": "<表号>", "row": "<行>", "column": ["<列>", …]}, "quote": "<从该单元原样复制，含这些格的值>", "evidence_type": "direct"}

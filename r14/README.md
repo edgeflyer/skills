@@ -27,8 +27,8 @@ python3 scripts/common/verify_quotes.py; python3 scripts/common/finalize.py
 ## 脚本
 | 脚本 | 作用 |
 |---|---|
-| `scripts/np_check.py` | 字段与枚举、关系词表、引文逐字命中、数字必须在证据中、原子性、确定性、重复与冲突、来源完整性 |
-| `scripts/np_export.py` | 序列化为 TriG 与 JSON-LD，自检语法；否定断言不写直接三元组；无 DOI 时用本地 URN |
+| `scripts/np_check.py` | 字段与枚举、关系词表、引文逐字命中、数字必须在证据中、表格证据按表/行/列逐格核对、原子性、确定性、重复与冲突、来源完整性；`--show-tables` 列出原文表格的表号、行号、列号 |
+| `scripts/np_export.py` | 序列化为 TriG 与 JSON-LD，自检语法；否定断言不写直接三元组；表格证据写出表/行/列；无 DOI 时用本地 URN |
 | `scripts/common/probe.py` | 盘点输入、识别 output_contract、探测工具，写 result.json 骨架 |
 | `scripts/common/source_index.py` | 把 PDF/MD/TeX/DOCX/HTML/JATS/JSON/CSV 切成带定位的原文单元 units.jsonl |
 | `scripts/common/result_tool.py` | 分字段读写 result.json，交付并登记产物，记录不确定项与状态 |
@@ -49,8 +49,8 @@ python3 scripts/common/verify_quotes.py; python3 scripts/common/finalize.py
 ## 自查方法
 - 每个检查脚本把结果写到 `$CASE_WORK_DIR/checks/*.json`（`ok`、`counts`、`issues`），`finalize.py` 汇总进 `result.json.self_check`。
 - `verify_quotes.py` 保证结果里的每条原文短引都能在原文中逐字找到。
-- `references/` 里有字段说明、规则表和评分表，`examples/` 有最小调用示例（**示例输出仅为说明接口，不是正式案例结果**）。
+- `references/rubric.md` 是评分对照表，`examples/` 有最小调用示例（**示例输出仅为说明接口，不是正式案例结果**）。
 
 ## 维护
-- 版本见 `SKILL.md` 头部 `metadata.version`；改动记录见仓库提交历史。
+- 版本见 `SKILL.md` 头部 `metadata.version`；改动记录见 `CHANGELOG.md`。
 - 问题反馈与改进：在作品仓库提 issue，附上 `result.json.self_check` 和 `checks/` 里的报告。
