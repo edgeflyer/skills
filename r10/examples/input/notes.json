@@ -99,6 +99,7 @@
   {
    "sec_id": "sec-4",
    "title": "3 Results",
+   "purpose": "报告主要结局",
    "points": [
     {
      "text": "SBP reduced by 8.5 mmHg at 12 weeks",
@@ -114,7 +115,8 @@
       }
      ]
     }
-   ]
+   ],
+   "transition": "结果只覆盖完成随访者，第 4 节随即说明单中心的局限"
   },
   {
    "sec_id": "sec-5",
@@ -159,6 +161,7 @@
     "systolic blood pressure"
    ],
    "definition": "systolic blood pressure",
+   "scope": "本文只报告完成随访者的 12 周结果",
    "anchors": [
     {
      "source_id": "S1",

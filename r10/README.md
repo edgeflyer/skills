@@ -9,7 +9,7 @@
 
 ## 输入与输出
 - **输入**：一篇论文（PDF、Markdown、JATS 等，经 source_index 切成原文单元）。
-- **输出**：notes.md（论文卡片、按章节要点、发现清单、知识点表，每条带锚点）、notes.json（机读版）、outline.json（论文真实章节树）、result.json。
+- **输出**：notes.md（论文卡片、按章节要点（含本节作用与承接）、发现清单、知识点表，每条出处写成可回查的位置，如 `§2 ¶2 · R02 · 第23行`、`§2 · Table 1 行「Usual workflow」`、`§3.2 ¶1 · p.5`，文末附证据索引）、notes.json（机读版）、outline.json（论文真实章节树）、result.json。
 - `result.json` 统一包含：契约字段、`status`（success / partial / unknown / refused）与原因、`evidence`（原文定位与逐字短引）、`uncertainty`（材料缺失、原文未报告、冲突、工具失败、时间不足分开列）、`human_confirm`、`change_log`、`artifacts`、`self_check`（各脚本的计数和问题）、`provenance`（输入哈希、工具版本、用时）。
 
 ## 调用方式
@@ -28,8 +28,9 @@ python3 scripts/common/verify_quotes.py; python3 scripts/common/finalize.py
 | 脚本 | 作用 |
 |---|---|
 | `scripts/section_tree.py` | 按论文自身标题建章节树，归属段落和图表题注 |
+| `scripts/locate_anchors.py` | 给每条证据补可读位置 locator（章节、节内段号、论文自带段落编号、表格行、页码/行号）和所在章节 |
 | `scripts/audit_notes.py` | 锚点逐字核对、数字必须在锚点中、章节覆盖与顺序、卡片字段状态、发现是否带条件 |
-| `scripts/render_notes.py` | 由 notes.json 生成人读版 notes.md，保证两者同源 |
+| `scripts/render_notes.py` | 由 notes.json 生成人读版 notes.md（不丢章节层和条目层的额外字段，文末附证据索引），保证两者同源 |
 | `scripts/common/probe.py` | 盘点输入、识别 output_contract、探测工具，写 result.json 骨架 |
 | `scripts/common/source_index.py` | 把 PDF/MD/TeX/DOCX/HTML/JATS/JSON/CSV 切成带定位的原文单元 units.jsonl |
 | `scripts/common/result_tool.py` | 分字段读写 result.json，交付并登记产物，记录不确定项与状态 |
@@ -50,8 +51,8 @@ python3 scripts/common/verify_quotes.py; python3 scripts/common/finalize.py
 ## 自查方法
 - 每个检查脚本把结果写到 `$CASE_WORK_DIR/checks/*.json`（`ok`、`counts`、`issues`），`finalize.py` 汇总进 `result.json.self_check`。
 - `verify_quotes.py` 保证结果里的每条原文短引都能在原文中逐字找到。
-- `references/` 里有字段说明、规则表和评分表，`examples/` 有最小调用示例（**示例输出仅为说明接口，不是正式案例结果**）。
+- `references/rubric.md` 是对照题面逐条自查的评分表（字段格式见 SKILL.md 第 2 步），`examples/` 有最小调用示例（**示例输出仅为说明接口，不是正式案例结果**）。
 
 ## 维护
-- 版本见 `SKILL.md` 头部 `metadata.version`；改动记录见仓库提交历史。
+- 版本见 `SKILL.md` 头部 `metadata.version`；每版改了什么、为什么改见 `CHANGELOG.md`。
 - 问题反馈与改进：在作品仓库提 issue，附上 `result.json.self_check` 和 `checks/` 里的报告。

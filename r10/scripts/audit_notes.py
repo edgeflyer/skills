@@ -102,6 +102,41 @@ NUMBER_PATTERN = re.compile(
 )
 
 
+# 笔记里指向位置的编号不是数据：第 3 节、表 1、Table 2、[1]、§3.2、¶2、p.5、第23行、（1）
+REFERENCE_MARK = re.compile(
+    r"第\s*\d+(?:\s*[-–—~～至到]\s*\d+)?\s*[行页节章段条列项部分篇]"
+    r"|[表图]\s*\d+(?:\.\d+)*[a-z]?"
+    r"|(?<![A-Za-z])(?i:tables?|tab\.|figs?\.|figures?|sections?|sec\.|eqs?\.|equations?|appendix|chapters?|pages?|pp?\.|lines?|rows?)"
+    r"\s*\d+(?:\.\d+)*[a-z]?(?:\s*[-–—]\s*\d+)?"
+    r"|§\s*\d+(?:\.\d+)*|¶\s*\d+"
+    r"|\[\s*\d+(?:\s*[,，;；–-]\s*\d+)*\s*\]"
+    r"|[（(]\s*\d{1,2}\s*[)）]"
+)
+# 同一个量的单位写法：原文 44.5 h、笔记 44.5 小时 / hours 视为同一个数
+UNIT_ALIASES = {"hours": "h", "hour": "h", "hrs": "h", "hr": "h", "小时": "h", "时": "h",
+                "seconds": "s", "second": "s", "sec": "s", "秒": "s", "毫秒": "ms", "milliseconds": "ms",
+                "毫克": "mg", "千克": "kg", "公斤": "kg", "纳米": "nm", "℃": "°C", "摄氏度": "°C",
+                "毫米汞柱": "mmHg", "百分比": "%"}
+
+
+def mask_references(text):
+    return REFERENCE_MARK.sub(lambda match: " " * len(match.group()), text)
+
+
+def same_number(value, supported):
+    """数值和数量级相同即可；两边都写了单位、且归一后仍不同时才算不同的数。"""
+    if value in supported:
+        return True
+    sign, digits, scale, unit = value
+    unit = UNIT_ALIASES.get(unit, unit)
+    for other in supported:
+        if other[:3] == (sign, digits, scale):
+            other_unit = UNIT_ALIASES.get(other[3], other[3])
+            if not unit or not other_unit or unit == other_unit:
+                return True
+    return False
+
+
 def number_matches(text):
     text = unicodedata.normalize("NFKC", text).translate(PUNCTUATION)
     for match in NUMBER_PATTERN.finditer(text):
@@ -128,11 +163,15 @@ EXCLUDED_HEADING = re.compile(
 )
 
 
+def is_anchor_key(key):
+    return key == "anchors" or key.endswith("_anchors")
+
+
 def item_objects(value, path="$"):
     if isinstance(value, dict):
         yield value, path
         for key, item in value.items():
-            if key != "anchors":
+            if not is_anchor_key(key):
                 yield from item_objects(item, "{}.{}".format(path, key))
     elif isinstance(value, list):
         for index, item in enumerate(value, 1):
@@ -212,17 +251,40 @@ def check_paper_card(card, issues):
 def check_anchors(notes, evidence, counts, issues):
     for item, path in item_objects(notes):
         supported_numbers = set()
-        for index, anchor in enumerate(item.get("anchors") or [], 1):
-            supported_numbers.update(evidence.check_anchor(
-                anchor, counts, issues, {"path": path, "anchor_index": index}
-            ))
+        has_anchor = False
+        # anchors 以及 purpose_anchors、reviewer_anchors 等所有 *_anchors 都要核对
+        for key, anchors in item.items():
+            if not is_anchor_key(key) or not isinstance(anchors, list):
+                continue
+            for index, anchor in enumerate(anchors, 1):
+                has_anchor = True
+                where = {"path": path, "anchor_index": index}
+                if key != "anchors":
+                    where["anchor_key"] = key
+                supported_numbers.update(evidence.check_anchor(anchor, counts, issues, where))
+        # 论文卡片里标为未报告/不明确且没有证据的字段，文字里的数字是在描述缺了什么，不要求出处
+        if not has_anchor and item.get("status") in ("not_reported", "unclear"):
+            continue
         for key in ("value", "text", "finding"):
             if nonempty(item.get(key)):
-                for match, value in number_matches(item[key]):
-                    if value not in supported_numbers:
+                for match, value in number_matches(mask_references(item[key])):
+                    if not same_number(value, supported_numbers):
                         add_issue(issues, "error", "NUMBER_NOT_IN_ANCHOR",
                                   "该笔记的证据中没有数字 {}".format(match.group()),
                                   path=path, field=key, number=match.group())
+
+
+def check_unanchored_items(notes, issues):
+    """要点、发现、知识点都应带证据；缺了报 warn，提醒补上。"""
+    groups = [("findings", notes.get("findings")), ("knowledge_points", notes.get("knowledge_points"))]
+    for index, section in enumerate(notes.get("section_notes") or [], 1):
+        if isinstance(section, dict):
+            groups.append(("section_notes[{}].points".format(index), section.get("points")))
+    for name, items in groups:
+        for index, item in enumerate(items if isinstance(items, list) else [], 1):
+            if isinstance(item, dict) and not any(is_anchor_key(k) and v for k, v in item.items()):
+                add_issue(issues, "warn", "UNANCHORED", "该条笔记没有原文证据",
+                          path="$.{}[{}]".format(name, index))
 
 
 def check_sections(section_notes, sections, counts, issues):
@@ -250,12 +312,29 @@ def check_sections(section_notes, sections, counts, issues):
                 add_issue(issues, "warn", "ATTRIBUTION_MISSING", "笔记点缺少有效的成果归属",
                           sec_id=sid, section_note=index, point=point_index)
     counts["sections_covered"] = len(seen)
+    by_id = {section["sec_id"]: section for section in sections}
+    top = [section for section in sections if section.get("parent") is None]
+    # 题名被索引成唯一的顶层标题、正文各节都挂在它下面时，它只是题名，不算正文章节
+    wrapper = top[0]["sec_id"] if len(top) == 1 and len(sections) > 1 else None
+
+    def lineage(section):
+        while section is not None:
+            yield section["sec_id"]
+            section = by_id.get(section.get("parent"))
+
+    covered = set()
+    for sid in seen:
+        covered.update(lineage(by_id[sid]))      # 写了子节，父节也算覆盖
     for section in sections:
         sid = section["sec_id"]
-        if (section["level"] == 1 and section["n_paragraphs"] >= 1 and sid not in seen
-                and not EXCLUDED_HEADING.match(normalize(section["title"]))):
-            add_issue(issues, "warn", "SECTION_NOT_COVERED", "有正文段落的一级节缺少笔记",
-                      sec_id=sid, title=section["title"])
+        if sid == wrapper or section["n_paragraphs"] < 1 or sid in covered:
+            continue
+        if any(ancestor in seen and ancestor != wrapper for ancestor in lineage(section)):
+            continue                              # 在父节笔记里一并写过
+        if any(EXCLUDED_HEADING.match(normalize(by_id[a]["title"])) for a in lineage(section)):
+            continue
+        add_issue(issues, "warn", "SECTION_NOT_COVERED", "有正文段落的章节缺少笔记",
+                  sec_id=sid, title=section["title"], level=section["level"])
 
 
 def audit(notes, units, outline):
@@ -266,6 +345,7 @@ def audit(notes, units, outline):
     issues = []
     check_paper_card(notes.get("paper_card") or {}, issues)
     check_anchors(notes, EvidenceAudit(units), counts, issues)
+    check_unanchored_items(notes, issues)
     check_sections(notes.get("section_notes") or [], sections, counts, issues)
     for index, finding in enumerate(findings, 1):
         if nonempty(finding.get("conditions")):

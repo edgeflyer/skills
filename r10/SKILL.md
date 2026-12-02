@@ -1,6 +1,6 @@
 ---
 name: paper-structured-notes
-description: 文献总结与结构化笔记。把一篇真实论文整理成跟论文自身章节和论证顺序对齐的结构化笔记：论文卡片（研究问题、数据、方法与条件、主要发现、局限、结论，每项标明已报告/未报告/不明确）、逐节要点、带成立条件的发现、可检索的知识点（术语、缩写、变量），每条关键笔记都带原文锚点（页码或段落和逐字短引），由脚本核对引文、数字和章节覆盖。用于论文精读笔记、论文卡片、章节摘要、知识点提取、可复核的文献笔记等任务。
+description: 文献总结与结构化笔记。把一篇真实论文整理成跟论文自身章节和论证顺序对齐的结构化笔记：论文卡片（研究问题、数据、方法与条件、主要发现、局限、结论，每项标明已报告/未报告/不明确）、逐节要点、带成立条件的发现、可检索的知识点（术语、缩写、变量），每条关键笔记都带原文锚点（章节、节内段号、论文自带段落编号、表格行、页码或行号，加逐字短引），笔记文末附证据索引，由脚本核对引文、数字和章节覆盖。用于论文精读笔记、论文卡片、章节摘要、知识点提取、可复核的文献笔记等任务。
 metadata:
   version: "0.2.0"
 ---
@@ -52,26 +52,30 @@ stdout 是论文真实的章节树（含图表题注所在节）。检查：标�
 {"paper_card": {
    "research_question": {"value": "…", "status": "reported|not_reported|unclear", "anchors": [证据]},
    "data": {…}, "methods": {…}, "key_findings": {…}, "limitations": {…, "reviewer_notes": "笔记者判断，可选"}, "conclusion": {…}},
- "section_notes": [{"sec_id": "sec-2", "title": "2 Methods", "points": [
-   {"text": "要点（保留原文数字和单位）", "attribution": "this_study|cited_work", "conditions": "成立条件或 null", "anchors": [证据]}]}],
+ "section_notes": [{"sec_id": "sec-2", "title": "2 Methods", "purpose": "本节要回答什么、在全文论证中的作用", "points": [
+   {"text": "要点（保留原文数字和单位）", "attribution": "this_study|cited_work", "conditions": "成立条件或 null", "anchors": [证据]}],
+   "transition": "与前后节的承接（如：本节的纳入规则解释了第 2 节的两个分母）"}],
  "findings": [{"finding": "…", "conditions": "…", "anchors": [证据]}],
  "knowledge_points": [{"term": "…", "aliases": ["…"], "definition": "…", "anchors": [证据]}],
  "conflicts": [], "unreported_items": []}
 ```
-契约或 task.md 要求的其他字段（如顶层 `limitations`、`question`、`scope`，卡片里的 `setting`、`sample`、`metrics`）直接作为 notes.json 的同名键写入，render_notes 会全部渲染，result.json 由 merge 同步。
+契约或 task.md 要求的其他字段（如顶层 `limitations`、`question`、`scope`，卡片里的 `setting`、`sample`、`metrics`）直接作为 notes.json 的同名键写入，render_notes 会全部渲染，result.json 由 merge 同步。**骨架里就给 probe 列出的每个契约字段放一个同名键**（数组先放 `[]`），只有 `case_id`、`status`、`uncertainty`（由 result_tool 维护）和笔记文件路径字段（下面命令写入）除外——finalize 发现必填字段为空会把 success 降成 partial。契约要求局限数组（如顶层 `limitations`）时每条写 `{"limitation": "…", "proposed_by": "作者自述|读者判断", "basis": "依据", "impact": "影响", "anchors": [证据]}`。
 证据用 5 键格式：`{"source_id": "S1", "unit_id": "S1-p5-b3", "page": 5, "paragraph_id": null, "quote": "原文逐字短引"}`（非 PDF 来源 page 为 null）。
+unit_id 离开 units.jsonl 就没人看得懂，所以下面的命令先跑 `locate_anchors.py`：它给每条证据补上 `locator`（如 `§2 ¶2 · R02 · 第23行`、`§2 · Table 1 行「Usual workflow」 · 第29行`、`§3.2 ¶1 · p.5`：章节、节内第几段、论文自带的段落编号、表格行、页码或源文件行号）和 `section`。notes.md 的出处显示 locator，文末附“证据索引”（位置 + 逐字短引），读者拿着原文就能逐条回查。这两个键由脚本生成，不要手写；task.md 要求标“段落号或表格行”时，交付物里的 locator 就是答案。
 骨架阶段：paper_card 六个字段先填能从摘要和结论确定的部分，其余 status 写 `unclear`；section_notes 按大纲顺序列出各节、points 先空。然后：
 ```bash
-S=/skills/weekly-skill/scripts; W=/app/work; python3 $S/render_notes.py --notes $W/notes.json --out $W/notes.md && \
+S=/skills/weekly-skill/scripts; W=/app/work; python3 $S/locate_anchors.py --notes $W/notes.json --units $W/units.jsonl --outline $W/outline.json && python3 $S/render_notes.py --notes $W/notes.json --out $W/notes.md && \
 python3 $S/common/result_tool.py deliver $W/notes.md --desc "人读版笔记" && python3 $S/common/result_tool.py deliver $W/notes.json --desc "机读版笔记" && \
-python3 $S/common/result_tool.py merge --file $W/notes.json
+python3 $S/common/result_tool.py merge --file $W/notes.json && python3 $S/common/result_tool.py set notes --text notes.md
 ```
+最后一段把笔记文件路径写进契约字段 `notes`；契约里这个字段叫别的名字就换成契约的名字，契约没有笔记路径字段就去掉这一段。
 
 ### 3. 逐节精读（每次 1–2 节，按大纲顺序）
 ```bash
 S=/skills/weekly-skill/scripts; W=/app/work; python3 $S/common/show_units.py --sec-id sec-3 --outline $W/outline.json --max-chars 9000
 ```
-- 每条要点从 show_units 的输出里**复制** unit_id、页码和原文短引。结果写成"发现 + 条件 + 证据"，同时加入 `findings`；表格中的结果尽量落到具体行列（quote 引表题注或正文对应句）。
+- 每条要点从 show_units 的输出里**复制** unit_id、页码和原文短引。结果写成"发现 + 条件 + 证据"，同时加入 `findings`；表格中的结果落到具体行：quote 复制表格里**对应那一行**的开头（含行首单元格，如 `| Usual workflow | 5 | 83 | 72 |`），locator 才会写成"Table 1 行「Usual workflow」"；整张表或跨行的引文只能定位到表。
+- 每节写 `purpose`（本节要回答什么）和 `transition`（和前后节怎么接上，例如"先给结果、第 3 节再交代审计规则"）；task.md 对每节另有要求（如"主要观察""与相邻节的关系"）时，用它的说法作为同级键，render 会原样显示。
 - **逐项检查常被漏掉的"未报告"**：随访或观察结束后的情况、样本流失/排除的原因、随机化或分组方式、盲法、资助与利益冲突、数据可得性。原文没写的写进 `unreported_items` 并 `note not_reported`。
 - 摘要与正文、正文与表格的口径不同时（如招募人数与分析人数），两者都记进 `conflicts` 并 `note conflict`。
 - 局限分清：作者自述的写进 paper_card.limitations（带 quote）；你的判断写进 `reviewer_notes`（不带 quote），并 `note human_confirm`。
@@ -82,7 +86,7 @@ S=/skills/weekly-skill/scripts; W=/app/work; python3 $S/common/show_units.py --s
 ```bash
 S=/skills/weekly-skill/scripts; W=/app/work; python3 $S/audit_notes.py --notes $W/notes.json --units $W/units.jsonl --outline $W/outline.json --report $W/checks/audit_notes.json
 ```
-修掉 error（QUOTE_NOT_FOUND、NUMBER_NOT_IN_ANCHOR、UNANCHORED、FIELD_STATUS_MISSING、UNKNOWN_SECTION）；SECTION_NOT_COVERED 补笔记或说明该节为何不需要；FINDING_WITHOUT_CONDITIONS 补条件或写明原文未给出。修完再跑一次第 2 步的 render 和 deliver，保证 notes.md、notes.json、result.json 一致。
+修掉 error（QUOTE_NOT_FOUND、LOCATOR_NOT_FOUND、NUMBER_NOT_IN_ANCHOR、UNANCHORED、FIELD_STATUS_MISSING、UNKNOWN_SECTION）。NUMBER_NOT_IN_ANCHOR 的意思是这条笔记的数字在它的证据里找不到，补上含该数字的那段证据（如招募数在 A01、R01，不在 R02）；"第 3 节""表 1""[1]""§2 ¶2"这类位置编号不算数字，单位写中文（44.5 小时）也不算错。warn 也要处理：SECTION_NOT_COVERED（任一级有正文的节缺笔记，写在父节里也算）补笔记或说明为何不需要；UNANCHORED（要点、发现、知识点没有证据）补证据；FINDING_WITHOUT_CONDITIONS 补条件或写明原文未给出。修完再跑一次第 2 步的整条命令，保证 notes.md、notes.json、result.json 一致。
 
 ### 5. result.json
 `merge` 已把 notes.json 的各字段写进结果。契约字段名不同（如 `summary`、`card`）时，用 `result_tool.py set <契约字段> --file` 写到契约字段名下。可机器判定的内容（数字、锚点、章节覆盖）和需要人工确认的内容（reviewer_notes、外推）已分开存放。
@@ -99,7 +103,7 @@ S=/skills/weekly-skill/scripts; W=/app/work; python3 $S/audit_notes.py --notes $
 ## 常见失分（务必避免）
 - 写成一段通读摘要；笔记顺序和论文章节对不上。
 - 只给数值，丢掉人群、分母、时间窗、对照等成立条件。
-- 出处只写"见方法部分"，没有页码/段落和原句。
+- 出处只写"见方法部分"或只给内部编号（如 S1-u12），读者没法回到原文的段落、表格行和原句。
 - 把引言里引用的他人结论当成本文发现；把未报告的细节写成已报告。
 
 ## 收尾（最后 3 次请求，780–840 秒之间开始）

@@ -9,7 +9,7 @@
 |---|---|---|---|---|
 | 对得上 | 摘要与笔记的骨架是否与论文自身的章节和论证顺序一致，而不是套用通用摘要模板。 | 按论文自身标题建章节树，笔记按大纲顺序；audit_notes 查顺序和覆盖 | outline.json；section_notes；checks/audit_notes.json | |
 | 留得住 | 研究问题、数据、方法条件、主要发现和局限是否都被记录，尤其是让结论成立的前提条件。 | 论文卡片六个字段标 reported/not_reported/unclear；发现写成'发现+条件+证据' | paper_card；findings 的 conditions | |
-| 找得回 | 每条关键笔记能否指回原文的具体章节、段落、页码或图表，而不是只给一个笼统出处。 | 每条要点带 5 键证据，脚本核对引文与数字都在锚点中 | anchors；checks/audit_notes.json 的 quotes_matched | |
+| 找得回 | 每条关键笔记能否指回原文的具体章节、段落、页码或图表，而不是只给一个笼统出处。 | 每条要点带 5 键证据，脚本核对引文与数字都在锚点中；locate_anchors 把证据换算成读者可回查的位置（章节、节内段号、论文自带段落编号、表格行、页码/行号），notes.md 文末附证据索引 | anchors 的 locator；notes.md 证据索引；checks/audit_notes.json 的 quotes_matched | |
 | 用得上 | 笔记是否可检索、可比较、可继续加工，能被下一次阅读或写作直接使用。 | 机读 notes.json 与人读 notes.md 同源；知识点含别名 | notes.json、notes.md、knowledge_points | |
 
 ## 二、通用评分点

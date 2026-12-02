@@ -91,7 +91,7 @@ def is_pipe_table(text):
 
 
 def build_outline(units, source=None):
-    units = sorted(units, key=lambda entry: entry["order"])
+    units = sorted(units, key=lambda entry: entry.get("order", 0))
     if source is None:
         units = [unit for unit in units if os.path.basename(unit.get("source_file") or "").casefold()
                  not in CASE_FILES]
