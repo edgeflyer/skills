@@ -10,6 +10,16 @@
 ```bash
 export CASE_INPUT_DIR=$PWD/examples/input CASE_WORK_DIR=/tmp/r03-work CASE_OUTPUT_DIR=/tmp/r03-out
 S=$PWD/scripts; W=$CASE_WORK_DIR
+python3 $S/r03_prepare.py --input $CASE_INPUT_DIR --work $W --output $CASE_OUTPUT_DIR
+python3 $S/batch.py --segments $W/segments.json --masked $W/masked.json --glossary $CASE_INPUT_DIR/glossary.json --batch B01
+# 把译文写入 trans_B01.json（占位符 ⟦Mn⟧ 原样保留）
+python3 $S/r03_finish.py --work $W --output $CASE_OUTPUT_DIR
+```
+
+## 分步调用（旧脚本仍可独立使用）
+```bash
+export CASE_INPUT_DIR=$PWD/examples/input CASE_WORK_DIR=/tmp/r03-work CASE_OUTPUT_DIR=/tmp/r03-out
+S=$PWD/scripts; W=$CASE_WORK_DIR
 python3 $S/segment.py --units $CASE_INPUT_DIR/units-jsonl.txt --out $W/segments.json --max-words 30
 python3 $S/mask.py mask --segments $W/segments.json --out $W/masked.json
 python3 $S/batch.py --segments $W/segments.json --masked $W/masked.json --glossary $CASE_INPUT_DIR/glossary.json --batch B01

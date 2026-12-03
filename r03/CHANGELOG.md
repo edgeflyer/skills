@@ -1,5 +1,18 @@
 # 更新记录
 
+## 0.3（2026-12-03）
+
+### 脚本合并成两条命令
+- **问题**：0.2 的 SKILL.md 要模型依次手敲 8 段命令（probe、source_index、segment、glossary extract、mask、batch --list、合并/unmask/assemble、trans_check/finalize），漏一步或参数写错就断链，且契约字段要模型记得用 result_tool 逐个 set。
+- **改动**：
+  - 新增 `r03_prepare.py`：一条命令完成 probe → source_index → segment → 术语候选 → 公式/引用/链接掩码 → 批次清单；自动挑论文的 source_id（排除 task.md/case.json），从 task.md 的译名表解析指定术语写进 `$W/glossary.json`，把能自动填的契约字段写进 result.json（case_id、translation 路径、glossary、scope）。stdout 打印契约字段清单（已写/待写）、批次数、掩码统计（引用/公式/链接分列）、术语候选。复用 segment.py / glossary.py / mask.py / batch.py / common 脚本，不重写算法。
+  - 新增 `r03_finish.py`：合并各批 → mask.py unmask 还原 → assemble.py 双语对照 → trans_check.py + glossary.py check → 自动写入 aligned_paragraphs、fidelity_checks → 生成 8 项 verification（必填字段、契约覆盖、coverage、mask_restore、fidelity、term_consistency、table_cells、quotes_verbatim）→ 按契约字段判定 status（必填字段全填满 + 应译段全有译文 + 无未修 error → success；原文缺失值、TERM_EXCEPTION、已核对 warn、review_items 不降级）→ 调用 common/finalize.py → 紧凑排版，result.json 目标 < 40 KB（aligned_paragraphs 超过 24 KB 自动去掉 source 全文）。
+- **对使用者的影响**：SKILL.md 从多段零散命令瘦身为 prepare → 分批翻译 → finish 三步（3 个 bash 块）；10,039 字节 → 6,410 字节。本地案例干跑（译文用 v02 仿真的批次文件）status=success、result.json 25.9 KB（v02 同案例同译文的旧格式是 35,094 字节，省 8,572 字节）。
+
+### 文档补齐
+- 新增 `references/rules.md`（契约与状态、范围与分段、占位保护、表格逐格、术语多词性、证据的硬规则）、`references/schema.md`（工作文件、契约字段、checks 报告、verification、audit.json 的字段字典）、`references/evidence.md`（tests/test_r03_trans.py 与 sim/runs/r03-* 的真实运行数据、失败模式与修复对照）。
+- README 脚本表增加两条合并命令，输出结构说明对齐 finalize 的 result.json/audit.json 拆分；SKILL.md metadata.version 0.2.0 → 0.3.0；tests/test_r03_trans.py 增加 R03MergedFlow 2 个端到端用例（共 19 个，全过）。
+
 ## 0.2（2026-11-30）
 
 ### 表格一并翻译，并逐格核对
