@@ -38,6 +38,14 @@ NOT_REPORTED = re.compile(r"未报告|未说明|未提及|无法判断|不存在
 NUM = re.compile(r"(?<![A-Za-z0-9_])[-−]?\d+(?:[.,]\d+)*")
 UID = re.compile(r"^S\d+-p\d+-b\d+$")
 AUTO_FIELDS_SKIP_NUMBERS = ("blocks", "page_inventory")
+ALLOW_EMPTY_LIST = re.compile(r"table|equation|formula|math|figure|image|plate|footnote|reference|bibliograph|unreadable|illegible", re.I)
+NOT_EMPTY_GUARD = re.compile(r"answer|qa\b|\bqa_|question|block|page", re.I)
+
+
+def is_valid_empty_collection(name, val):
+    if name in ("uncertainty", "uncertainties", "limitations", "warnings", "conflicts") and val in ({}, []):
+        return True
+    return val == [] and bool(ALLOW_EMPTY_LIST.search(name)) and not bool(NOT_EMPTY_GUARD.search(name))
 
 
 def env_dir(name, default):
@@ -136,10 +144,13 @@ def check_required(r, fields):
         n = f["name"]
         if n in ("status", "status_reason", "case_id") or not f.get("required", True):
             continue
-        if is_empty(r.get(n)):
+        val = r.get(n)
+        if is_valid_empty_collection(n, val):
+            continue
+        if is_empty(val):
             missing.append(n)
             continue
-        for path, d in walk(r.get(n), "$." + n):
+        for path, d in walk(val, "$." + n):
             if isinstance(d, dict) and "answer" in d and (d["answer"] is None or
                                                         (isinstance(d["answer"], str) and EMPTY_ANSWER.match(d["answer"]))):
                 empty_answers.append(path)
@@ -462,7 +473,7 @@ def main():
     os.replace(rp + ".tmp", rp)
 
     req = check_required(r, fields)
-    filled = [f["name"] for f in fields if not is_empty(r.get(f["name"]))]
+    filled = [f["name"] for f in fields if not is_empty(r.get(f["name"])) or is_valid_empty_collection(f["name"], r.get(f["name"]))]
     checks = {
         "required_fields_filled": req,
         "contract_coverage": "%d/%d" % (len(filled), len(fields)) if fields else "契约未找到",
@@ -561,8 +572,16 @@ def main():
         todo.append("定位无效：%s" % x)
     if checks["missing_info_declared"]["undeclared_pages"]:
         todo.append("异常页未登记：%s（写进 unreadable_regions）" % checks["missing_info_declared"]["undeclared_pages"])
+    blocks_kb = 0.0
+    for f in fields:
+        fn = f["name"]
+        if isinstance(r.get(fn), list) and re.search(r"block|unit|paragraph|segment|chunk|reading_order", fn, re.I):
+            blocks_kb += len(json.dumps(r[fn], ensure_ascii=False)) / 1024.0
     if size > 40:
-        todo.append("result.json 超过 40 KB：精简数组每项（去掉重复原文），契约没点名的大结构放交付文件")
+        if blocks_kb >= 28.0 and (size - blocks_kb) <= 25.0:
+            print("提示：result.json %.1f KB（其中契约内联的区块字段占 %.1f KB，长论文属正常，切勿删改 blocks[].text）" % (size, blocks_kb))
+        else:
+            todo.append("result.json 超过 40 KB：精简数组每项（去掉重复原文），契约没点名的大结构放交付文件")
     if n_mirror:
         print("根级 evidence 镜像了 %d 条答案证据" % min(n_mirror, 40))
     if todo:

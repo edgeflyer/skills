@@ -458,6 +458,10 @@ def classify(field):
     t = field.get("type")
     if n in ("case_id", "status", "status_reason", "uncertainty", "evidence", "verification"):
         return None
+    if t in ("integer", "number", "boolean"):
+        return None
+    if re.search(r"answer|qa\b|\bqa_|question|count|num_|_num\b|total_|^has_|^is_|check|verif|summary|analysis", n):
+        return None
     if re.search(r"page_?(inventory|status|map|list|info)|^pages?$|页清单|逐页", n + " " + d) and "markdown" not in d:
         return "page_inventory"
     if re.search(r"table", n):
@@ -714,7 +718,11 @@ def main():
                 r[name] = val
                 plan.append((name, t, "已写", "%s：%s 项（脚本自动，待核对）" % (key, len(val))))
         elif key:
-            plan.append((name, t, "空", "%s：脚本没有找到内容，核对后如实写“不存在/未报告”" % key))
+            if key in ("tables", "equations", "figures", "footnotes", "references", "unreadable_regions") and t in ("array", None):
+                r[name] = []
+                plan.append((name, t, "已写", "%s：原文未检出（已写 []，核对确无此类元素时保持即可）" % key))
+            else:
+                plan.append((name, t, "空", "%s：脚本没有找到内容，核对后如实写“不存在/未报告”" % key))
         elif name in ("status", "status_reason"):
             plan.append((name, t, "收尾", "r01_finish.py 按契约字段判定"))
         elif name == "uncertainty":

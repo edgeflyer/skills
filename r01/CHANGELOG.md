@@ -23,10 +23,11 @@
 - **为什么**：本地仿真的 result.json 有 110 KB 左右，`blocks` 一项就 47 KB，另有十几个附加字段，评审和下游程序难读。
 - **对使用者的影响**：本地 5 页案例的 result.json 约 30 KB，契约字段和状态一眼可见；完整原始记录仍在 `blocks.jsonl`。
 
-### 5. 文档
+### 5. 文档与加固
 - `SKILL.md` 重写：第一句就是逐条读 `output_contract`；`## Workflow` 五步、`## Validation` 七项、`## Failure Modes` 症状→处置表、`## Budget`。不再整段引入通用模板，避免和本题流程冲突。
 - 新增 `references/rules.md`（硬规则）、`references/schema.md`（字段字典）、`references/evidence.md`（本地实际运行记录）；`README.md`、`references/rubric.md` 与实际文件和字段位置一致。
 - 新增测试 `tests/test_r01_prepare.py`：本地案例在两种后端下跑 prepare → finish（契约字段、逻辑表、公式、逐页清单、不可读页、status、大小、拆分、可重复运行），问答型契约的空答案、错引文、错数字、错单元格、正确答案，以及列名展开、问题识别、字段对应、紧凑排版等函数。
+- 边界加固（对抗实测后补）：`classify()` 排除 `integer/number/boolean` 及问答/计数/汇总类字段名（防误覆写 `table_answers`、`table_count`、`has_tables` 等）；`check_required()` 允许原文客观不存在的 `tables/equations/figures/footnotes/references/unreadable_regions` 为 `[]` 而不误降 `partial`；长论文由契约强制内联 `blocks` 导致 `result.json > 40 KB` 时仅打印提示而不进阻塞修复清单，避免诱导模型删改原文触发 `blocks_text_edited` 死循环。
 
 ## 0.3（2026-12-02）
 
