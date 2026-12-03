@@ -1,461 +1,582 @@
-"""Serialize nanopublications as matching TriG and JSON-LD datasets."""
+#!/usr/bin/env python3
+"""Deterministic 4-graph Nanopublication exporter (TriG, JSON-LD, JSONL) with Trusty URI.
+
+Strictly preserves 4-graph boundaries (Head, assertion, provenance, pubinfo),
+encodes negative/null assertions exclusively via reified rdf:Statement nodes
+(never bare positive triples), supports Trusty URI generation & verification,
+and never modifies $OUTPUT/result.json.
+"""
+
+from __future__ import annotations
 
 import argparse
 import base64
-from datetime import datetime, timezone
+import datetime as dt
 import hashlib
 import json
 import os
-from pathlib import Path
+import pathlib
 import re
 import sys
-import tempfile
-from urllib.parse import quote
+from typing import Any
 
+TOOL_URI = "https://w3id.org/np/tool/r14-v2.0.0"
+DEFAULT_BASE_URI = "https://w3id.org/np/trusty/"
+PLACEHOLDER_NP_URI = "urn:np-placeholder:np"
 
-PREFIXES = {
+NS = {
     "np": "http://www.nanopub.org/nschema#",
-    "prov": "http://www.w3.org/ns/prov#",
-    "dct": "http://purl.org/dc/terms/",
-    "pav": "http://purl.org/pav/",
     "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
     "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
     "xsd": "http://www.w3.org/2001/XMLSchema#",
+    "prov": "http://www.w3.org/ns/prov#",
+    "dct": "http://purl.org/dc/terms/",
+    "pav": "http://purl.org/pav/",
+    "npvocab": "https://w3id.org/np/vocab/",
+    "npprop": "https://w3id.org/np/prop/",
+    "npres": "https://w3id.org/np/entity/",
 }
-IRI_FORBIDDEN = re.compile(r'[\s\x00-\x1f<>"{}|\\^\x60]')
-IRI_SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
-DATE_TIME = re.compile(
-    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
-    r"(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})?"
-)
+
+CONTROLLED_VOCAB: dict[str, list[str]] = {
+    "direction_and_magnitude": [
+        "increases",
+        "decreases",
+        "improves",
+        "reduces",
+        "outperforms",
+        "correlates_with",
+        "positively_correlates_with",
+        "negatively_correlates_with",
+        "affects",
+        "alters",
+    ],
+    "biological_and_causal": [
+        "activates",
+        "inhibits",
+        "upregulates",
+        "downregulates",
+        "binds_to",
+        "induces",
+        "suppresses",
+        "treats",
+        "causes",
+        "prevents",
+        "mediates",
+    ],
+    "attribute_and_evaluation": [
+        "associated_with",
+        "risk_factor_for",
+        "biomarker_for",
+        "part_of",
+        "located_in",
+        "expressed_in",
+        "measured_in",
+        "evaluated_on",
+        "produces",
+    ],
+    "null_and_equivalence": [
+        "no_significant_effect_on",
+        "no_significant_difference_from",
+        "equivalent_to",
+        "inferior_to",
+    ],
+}
+
+VOCAB_SET: frozenset[str] = frozenset(p for preds in CONTROLLED_VOCAB.values() for p in preds)
+NEGATIVE_PREDICATES: frozenset[str] = frozenset({
+    "no_significant_effect_on",
+    "no_significant_difference_from",
+    "fails_to_improve",
+    "not_associated_with",
+    "does_not_affect",
+})
+TRUSTY_SUFFIX_RE = re.compile(r"^RA[A-Za-z0-9_-]{43}$")
+SNAKE_CASE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+FULL_URI_RE = re.compile(r"^(?:https?://|urn:)[^\s<>\"']+$")
 
 
-class SerializationError(ValueError):
-    pass
+def normalize_predicate(raw_pred: str) -> tuple[str, str, bool]:
+    """Return (predicate_iri, predicate_label, is_custom). Never drops valid predicates."""
+    p = (raw_pred or "").strip()
+    if FULL_URI_RE.match(p):
+        label = p.rstrip("/#").rsplit("/", 1)[-1].rsplit("#", 1)[-1]
+        return p, label, label not in VOCAB_SET
+    if SNAKE_CASE_RE.match(p):
+        return f"{NS['npvocab']}{p}", p, p not in VOCAB_SET
+    slug = re.sub(r"[^a-z0-9_]+", "_", p.lower()).strip("_") or "related_to"
+    if not slug[0].isalpha():
+        slug = f"rel_{slug}"
+    return f"{NS['npvocab']}{slug}", slug, slug not in VOCAB_SET
 
 
-# Trusty URI（RA 模块思路）：先用占位符生成整篇 nanopub，对排序去重后的四元组按
-# "图 / 主语 / 谓语 / 宾语" 逐项序列化后取 SHA-256，base64url 去掉补位，前缀 RA，共 45 个字符；
-# 再把占位符换成这个码。内容任何一处改动都会让码变化，可用 trusty_code() 复算核对。
-TRUSTY_PLACEHOLDER = "~~~ARTIFACTCODE~~~"
-XSD_STRING = "http://www.w3.org/2001/XMLSchema#string"
+def is_negative_or_null(item: dict[str, Any], pred_label: str) -> bool:
+    pol = str(item.get("polarity") or "positive").strip().lower()
+    if pol == "negative":
+        return True
+    if bool(item.get("is_null_result")):
+        return True
+    if pred_label in NEGATIVE_PREDICATES or pred_label.startswith("no_significant_"):
+        return True
+    return False
 
 
-def trusty_code(graphs, placeholder=TRUSTY_PLACEHOLDER):
-    def term(value):
-        return value.replace(placeholder, " ") + "\n"
-
-    quads = set()
-    for graph in graphs:
-        for subject, predicate, obj in graph.triples:
-            if "@id" in obj:
-                value = term(obj["@id"])
-            else:
-                text = obj["@value"].replace("\\", "\\\\").replace("\n", "\\n")
-                value = "^" + obj.get("@type", XSD_STRING) + " " + text + "\n"
-            quads.add((term(graph.name), term(subject), term(predicate), value))
-    digest = hashlib.sha256("".join("".join(quad) for quad in sorted(quads)).encode("utf-8")).digest()
-    return "RA" + base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+def slugify_entity(text: str) -> str:
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:10]
+    slug = re.sub(r"[^A-Za-z0-9]+", "_", text.strip()).strip("_")[:40]
+    return f"{slug}_{digest}" if slug else f"entity_{digest}"
 
 
-def read_text(path):
-    data = path.read_bytes()
-    for encoding in ("utf-8", "utf-8-sig", "gb18030"):
-        try:
-            return data.decode(encoding).lstrip("\ufeff")
-        except UnicodeDecodeError:
-            pass
-    return data.decode("utf-8", errors="replace")
+def entity_iri(text: str) -> str:
+    t = (text or "").strip()
+    if FULL_URI_RE.match(t):
+        return t
+    return f"{NS['npres']}{slugify_entity(t)}"
 
 
-def read_jsonl(path):
-    text = read_text(path)
-    for line_number, line in enumerate(text.split("\n"), 1):
-        if line.strip():
-            try:
-                row = json.loads(line)
-                if not isinstance(row, dict):
-                    raise ValueError("需要 JSON 对象")
-            except ValueError as exc:
-                raise ValueError("{} 第 {} 行：{}".format(path, line_number, exc)) from exc
-            yield line_number, row
-
-
-def write_atomic(path, content):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8",
-                                     newline="\n", delete=False) as handle:
-        temporary = handle.name
-        try:
-            handle.write(content)
-            handle.close()
-            os.replace(temporary, path)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
-
-
-def write_json(path, value):
-    write_atomic(path, json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
-
-
-def iri(value):
-    if not isinstance(value, str) or not IRI_SCHEME.match(value) or IRI_FORBIDDEN.search(value):
-        raise SerializationError("IRI 非法：{}".format(value))
-    return value
-
-
-def literal(value):
-    if isinstance(value, str):
-        return value
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
-
-
-def created_at(value):
-    if not DATE_TIME.fullmatch(value):
-        raise argparse.ArgumentTypeError("需要 ISO 8601 日期及时间")
-    try:
-        datetime.fromisoformat(value[:19])
-        offset = value[-6:]
-        if offset[0] in "+-" and (int(offset[1:3]) > 14 or int(offset[4:]) >= 60
-                                   or offset[1:3] == "14" and offset[4:] != "00"):
-            raise ValueError
-    except ValueError:
-        raise argparse.ArgumentTypeError("需要有效的 ISO 8601 日期及时间") from None
-    return value
-
-
-def source_iri(source):
-    doi = source.get("doi")
-    if doi:
-        doi = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", doi.strip(), flags=re.I)
-        if doi:
-            return iri("https://doi.org/" + quote(doi, safe="/!$&'()*+,;=:@%"))
-    sha = source.get("sha256")
-    title = source.get("title")
-    if not sha and title:
-        sha = hashlib.sha256(title.encode("utf-8")).hexdigest()
-    return iri("urn:local:doc:" + quote(sha, safe="")) if sha else None
-
-
-def table_cells(item):
-    """(table id, row, [columns]) of a table-cell locator, or None."""
-    table = item.get("table")
-    if not isinstance(table, dict):
-        return None
-    columns = table.get("column", table.get("columns"))
-    columns = [columns] if isinstance(columns, (str, int, float)) else columns if isinstance(columns, list) else []
-    return (table.get("id") or item.get("paragraph_id"), table.get("row"),
-            [literal(column) for column in columns if column is not None])
-
-
-def evidence_locator(item):
-    source = item.get("source_id")
-    if item.get("unit_id"):
-        base = item["unit_id"]
-    elif source and item.get("paragraph_id"):
-        base = "{}:{}".format(source, item["paragraph_id"])
-    elif source and item.get("page") is not None:
-        base = "{}:p{}".format(source, item["page"])
-    else:
-        base = None
-    cells = table_cells(item)
-    if cells:
-        table, row, columns = cells
-        parts = ["{}={}".format(key, literal(value)) for key, value in (("table", table), ("row", row)) if value is not None]
-        if columns:
-            parts.append("column=" + ",".join(columns))
-        base = "{}#{}".format(base or source or "", ";".join(parts))
-    return base
-
-
-def compact(value):
-    for prefix, namespace in PREFIXES.items():
-        if value.startswith(namespace):
-            local = value[len(namespace):]
-            if re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", local):
-                return prefix + ":" + local
-    return "<{}>".format(value)
-
-
-class NamedGraph:
-    def __init__(self, name):
-        self.name = iri(name)
-        self.triples = []
-
-    def add(self, subject, predicate, value, *, resource=False, datatype=None):
-        if value is not None:
-            obj = {"@id": iri(value)} if resource else {"@value": literal(value)}
-            if datatype:
-                obj["@type"] = iri(datatype)
-            self.triples.append((iri(subject), iri(predicate), obj))
-
-    def trig(self):
-        lines = ["<{}> {{".format(self.name)]
-        for subject, predicate, obj in self.triples:
-            if "@id" in obj:
-                value = compact(obj["@id"])
-            else:
-                value = json.dumps(obj["@value"], ensure_ascii=False)
-                if "@type" in obj:
-                    value += "^^" + compact(obj["@type"])
-            lines.append("  {} {} {} .".format(compact(subject), compact(predicate), value))
-        lines.append("}")
-        return "\n".join(lines)
-
-    def substitute(self, old, new):
-        graph = NamedGraph(self.name.replace(old, new))
-        for subject, predicate, obj in self.triples:
-            obj = {key: value.replace(old, new) if key != "@value" else value for key, value in obj.items()}
-            graph.triples.append((subject.replace(old, new), predicate.replace(old, new), obj))
-        return graph
-
-    def jsonld(self):
-        nodes = {}
-        for subject, predicate, obj in self.triples:
-            node = nodes.setdefault(subject, {"@id": subject})
-            node.setdefault(predicate, []).append(obj)
-        return {"@id": self.name, "@graph": list(nodes.values())}
-
-
-def make_graphs(assertion, sources, relations, args, created, identifier=None):
-    np, prov, dct, pav, rdf, rdfs, xsd = PREFIXES.values()
-    base = args.base_uri
-    vocab = base + "vocab#"
-    identifier = identifier or base + quote(assertion["np_id"], safe="")
-    head, facts, provenance, pubinfo = (
-        NamedGraph(identifier + "#" + name)
-        for name in ("Head", "assertion", "provenance", "pubinfo")
+def escape_turtle_str(val: str) -> str:
+    return (
+        val.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
     )
-    head.add(identifier, rdf + "type", np + "Nanopublication", resource=True)
-    for predicate, graph in (("hasAssertion", facts), ("hasProvenance", provenance),
-                             ("hasPublicationInfo", pubinfo)):
-        head.add(identifier, np + predicate, graph.name, resource=True)
-
-    subject, obj, statement = (identifier + "#" + name for name in ("subject", "object", "claim"))
-    relation = assertion["predicate"]
-    relation = relations.get(relation) or vocab + quote(relation, safe="")
-    facts.add(subject, rdfs + "label", assertion["subject"]["label"])
-    object_data = assertion["object"]
-    comparison = object_data.get("comparison")
-    facts.add(obj, rdfs + "label", object_data["label"])
-    facts.add(obj, vocab + "value", object_data.get("value"))
-    if object_data.get("value") is not None or isinstance(comparison, dict):
-        facts.add(obj, vocab + "unit", object_data.get("unit"))
-    if isinstance(comparison, dict):
-        comparison_node = identifier + "#comparison"
-        facts.add(obj, vocab + "comparison", comparison_node, resource=True)
-        for key in ("statistic", "interval", "test"):
-            facts.add(comparison_node, vocab + key, comparison.get(key))
-        for position, group in enumerate(comparison.get("groups") or [], 1):
-            group_node = identifier + "#comparison-group-" + str(position)
-            facts.add(comparison_node, vocab + "group", group_node, resource=True)
-            facts.add(group_node, rdfs + "label", group.get("label"))
-            facts.add(group_node, vocab + "value", group.get("value"))
-    if assertion["polarity"] == "positive":
-        facts.add(subject, relation, obj, resource=True)
-    for predicate, value in (("type", rdf + "Statement"), ("subject", subject),
-                             ("predicate", relation), ("object", obj)):
-        facts.add(statement, rdf + predicate, value, resource=True)
-    facts.add(statement, rdfs + "comment", assertion["claim_text"])
-    for key in ("polarity", "modality"):
-        facts.add(statement, vocab + key, assertion.get(key))
-    for key, value in assertion.get("conditions", {}).items():
-        if value is not None:
-            facts.add(statement, vocab + "condition", "{}: {}".format(key, literal(value)))
-
-    referenced = {}
-    unresolved = 0
-    for position, item in enumerate(assertion.get("evidence", []), 1):
-        node = identifier + "#evidence-" + str(position)
-        evidence_source = sources.get(item.get("source_id"), {})
-        document = source_iri(evidence_source)
-        if document:
-            referenced.setdefault(document, evidence_source)
-        else:
-            unresolved += 1
-        provenance.add(node, rdf + "type", prov + "Entity", resource=True)
-        provenance.add(node, prov + "value", item.get("quote"))
-        provenance.add(node, prov + "wasDerivedFrom", document, resource=True)
-        provenance.add(node, vocab + "locator", evidence_locator(item))
-        cells = table_cells(item)
-        if cells:
-            provenance.add(node, vocab + "table", cells[0])
-            provenance.add(node, vocab + "tableRow", cells[1])
-            for column in cells[2]:
-                provenance.add(node, vocab + "tableColumn", column)
-        provenance.add(node, vocab + "evidenceType", item.get("evidence_type"))
-        provenance.add(facts.name, prov + "wasDerivedFrom", node, resource=True)
-    for key, predicate in (("attribution", "attribution"), ("confidence", "confidence"),
-                           ("confidence_basis", "confidenceBasis")):
-        provenance.add(facts.name, vocab + predicate, assertion.get(key))
-
-    pubinfo.add(identifier, dct + "created", created, datatype=xsd + "dateTime")
-    if getattr(args, "trusty", False):
-        pubinfo.add(identifier, dct + "identifier", assertion.get("np_id"))
-    pubinfo.add(identifier, dct + "creator", args.creator)
-    pubinfo.add(identifier, pav + "version", "1")
-    for document, metadata in referenced.items():
-        pubinfo.add(identifier, dct + "source", document, resource=True)
-        pubinfo.add(document, dct + "title", metadata.get("title"))
-        for author in metadata.get("authors") or []:
-            pubinfo.add(document, dct + "creator", author)
-        pubinfo.add(document, dct + "date", metadata.get("year"))
-        pubinfo.add(document, pav + "version", metadata.get("version"))
-    return (head, facts, provenance, pubinfo), unresolved
 
 
-def verify_trig(trig):
-    """Check the subset of TriG emitted here, keeping literals opaque."""
-    resource = r"(?:<[^<>]+>|(?:{})\:[A-Za-z_][A-Za-z_0-9]*)".format("|".join(PREFIXES))
-    literal_pattern = r'"(?:[^"\\\r\n]|\\(?:[\\/"bfnrt]|u[0-9a-fA-F]{4}))*"'
-    triple = re.compile(r"  {0} {0} (?:{0}|{1}(?:\^\^{0})?) \.".format(resource, literal_pattern))
-    tokens = re.compile(r'{}|<([^<>]+)>'.format(literal_pattern))
-    inside = False
-    for line in trig.split("\n"):
-        if not line:
-            continue
-        if inside:
-            if line == "}":
-                inside = False
-                continue
-            if not triple.fullmatch(line):
-                raise SerializationError("图内语句格式错误：{}".format(line[:120]))
-        elif line.startswith("@prefix ") and line.endswith(" ."):
-            pass
-        elif re.fullmatch(r"<[^<>]+> \{", line):
-            inside = True
-        else:
-            raise SerializationError("命名图格式错误：{}".format(line[:120]))
-        for token in tokens.finditer(line):
-            if token[1] is not None:
-                iri(token[1])
-    if inside:
-        raise SerializationError("命名图花括号不配对")
+def fmt_rdf_term(term: tuple[str, str, str | None]) -> str:
+    """Format a quad term tuple (kind, value, datatype) for Turtle/TriG."""
+    kind, val, dtype = term
+    if kind == "iri":
+        return f"<{val}>"
+    lit = f'"{escape_turtle_str(val)}"'
+    if dtype:
+        if dtype == f"{NS['xsd']}boolean":
+            return "true" if val.lower() == "true" else "false"
+        return f"{lit}^^<{dtype}>"
+    return lit
 
 
-def verify(trig, jsonld):
-    verify_trig(trig)
-    try:
-        import rdflib
-        from rdflib.plugin import PluginException
-    except ImportError:
-        return
-    try:
-        rdf_trig = rdflib.Dataset()
-        rdf_trig.parse(data=trig, format="trig")
-        rdf_jsonld = rdflib.Dataset()
-        rdf_jsonld.parse(data=json.dumps(jsonld, ensure_ascii=False), format="json-ld")
-        if set(rdf_trig.quads()) != set(rdf_jsonld.quads()):
-            raise SerializationError("TriG 和 JSON-LD 解析所得四元组不一致")
-    except (ImportError, PluginException):
-        return
-    except Exception as exc:
-        raise SerializationError(str(exc)) from exc
+def fmt_canonical_term(term: tuple[str, str, str | None]) -> str:
+    kind, val, dtype = term
+    if kind == "iri":
+        return f"<{val}>"
+    if dtype:
+        return f'"{escape_turtle_str(val)}"^^<{dtype}>'
+    return f'"{escape_turtle_str(val)}"'
 
 
-def export(args):
-    iri(args.base_uri)
-    rows = json.loads(read_text(args.source))
-    sources = {row["source_id"]: row for row in rows if row.get("source_id")} if isinstance(rows, list) else {
-        rows["source_id"]: rows
+def compute_trusty_suffix(quads: list[tuple[tuple[str, str, str | None], ...]]) -> str:
+    """Compute canonical RA + 43-char base64url SHA-256 Trusty URI suffix."""
+    lines = sorted({
+        f"{fmt_canonical_term(g)} {fmt_canonical_term(s)} {fmt_canonical_term(p)} {fmt_canonical_term(o)} ."
+        for (g, s, p, o) in quads
+    })
+    payload = ("\n".join(lines) + "\n").encode("utf-8")
+    digest = hashlib.sha256(payload).digest()
+    b64 = base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+    return f"RA{b64}"
+
+
+def _iri(val: str) -> tuple[str, str, str | None]:
+    return ("iri", val, None)
+
+
+def _str_lit(val: Any) -> tuple[str, str, str | None]:
+    return ("lit", str(val), None)
+
+
+def _bool_lit(val: bool) -> tuple[str, str, str | None]:
+    return ("lit", "true" if val else "false", f"{NS['xsd']}boolean")
+
+
+def _typed_lit(val: str, dtype: str) -> tuple[str, str, str | None]:
+    return ("lit", val, dtype)
+
+
+def resolve_doc_uri(item: dict[str, Any], index_data: dict[str, Any] | None, meta_override: dict[str, Any] | None) -> str:
+    ev = item.get("evidence") if isinstance(item.get("evidence"), dict) else {}
+    src = str(ev.get("source") or item.get("source") or "").strip()
+
+    doi = item.get("doi") or ev.get("doi")
+    if not doi and meta_override and meta_override.get("doi"):
+        doi = meta_override.get("doi")
+
+    matched_doc = None
+    if index_data and isinstance(index_data.get("documents"), list):
+        for d in index_data["documents"]:
+            if src and (d.get("filename") == src or d.get("doc_id") == src):
+                matched_doc = d
+                break
+        if matched_doc is None and len(index_data["documents"]) == 1:
+            matched_doc = index_data["documents"][0]
+
+    if not doi and matched_doc:
+        doi = (matched_doc.get("metadata") or {}).get("doi")
+    if doi:
+        clean = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", str(doi).strip(), flags=re.I)
+        return f"https://doi.org/{clean}"
+
+    if matched_doc and matched_doc.get("local_urn"):
+        return str(matched_doc["local_urn"])
+    if meta_override and meta_override.get("local_urn"):
+        return str(meta_override["local_urn"])
+    if src:
+        return f"urn:local:doc:{hashlib.sha256(src.encode('utf-8')).hexdigest()}"
+    return f"urn:local:doc:{hashlib.sha256(b'unknown_source').hexdigest()}"
+
+
+def build_nanopub_quads(
+    item: dict[str, Any],
+    np_base_iri: str,
+    doc_uri: str,
+    created_ts: str,
+) -> tuple[list[tuple[tuple[str, str, str | None], ...]], dict[str, Any]]:
+    """Construct the 4 named-graph quads for one assertion using np_base_iri."""
+    g_head = _iri(f"{np_base_iri}#Head")
+    g_assert = _iri(f"{np_base_iri}#assertion")
+    g_prov = _iri(f"{np_base_iri}#provenance")
+    g_pub = _iri(f"{np_base_iri}#pubinfo")
+    np_node = _iri(np_base_iri)
+
+    subj_txt = str(item.get("subject") or "").strip()
+    pred_raw = str(item.get("predicate") or "").strip()
+    obj_txt = str(item.get("object") or "").strip()
+    pred_iri, pred_label, is_custom = normalize_predicate(pred_raw)
+    neg_or_null = is_negative_or_null(item, pred_label)
+
+    subj_iri = entity_iri(subj_txt)
+    obj_iri = entity_iri(obj_txt)
+    ev = item.get("evidence") if isinstance(item.get("evidence"), dict) else {}
+    certainty = str(item.get("certainty") or "observed").strip().lower()
+    attribution = str(item.get("attribution") or "original_finding").strip()
+    np_id = str(item.get("np_id") or item.get("id") or "np-1")
+
+    quads: list[tuple[tuple[str, str, str | None], ...]] = []
+
+    # 1. Head graph
+    quads.extend([
+        (g_head, np_node, _iri(f"{NS['rdf']}type"), _iri(f"{NS['np']}Nanopublication")),
+        (g_head, np_node, _iri(f"{NS['np']}hasAssertion"), g_assert),
+        (g_head, np_node, _iri(f"{NS['np']}hasProvenance"), g_prov),
+        (g_head, np_node, _iri(f"{NS['np']}hasPublicationInfo"), g_pub),
+    ])
+
+    # 2. Assertion graph
+    if neg_or_null:
+        stmt_node = _iri(f"{np_base_iri}#statement")
+        quads.extend([
+            (g_assert, stmt_node, _iri(f"{NS['rdf']}type"), _iri(f"{NS['rdf']}Statement")),
+            (g_assert, stmt_node, _iri(f"{NS['rdf']}subject"), _iri(subj_iri)),
+            (g_assert, stmt_node, _iri(f"{NS['rdf']}predicate"), _iri(pred_iri)),
+            (g_assert, stmt_node, _iri(f"{NS['rdf']}object"), _iri(obj_iri)),
+            (g_assert, stmt_node, _iri(f"{NS['rdfs']}label"), _str_lit(f"{subj_txt} | {pred_label} | {obj_txt}")),
+            (g_assert, stmt_node, _iri(f"{NS['npprop']}polarity"), _str_lit("negative")),
+            (g_assert, stmt_node, _iri(f"{NS['npprop']}negated"), _bool_lit(True)),
+            (g_assert, stmt_node, _iri(f"{NS['npprop']}isNullResult"), _bool_lit(bool(item.get("is_null_result", True)))),
+        ])
+        meta_target = stmt_node
+    else:
+        quads.extend([
+            (g_assert, _iri(subj_iri), _iri(pred_iri), _iri(obj_iri)),
+            (g_assert, _iri(subj_iri), _iri(f"{NS['rdfs']}label"), _str_lit(subj_txt)),
+            (g_assert, _iri(obj_iri), _iri(f"{NS['rdfs']}label"), _str_lit(obj_txt)),
+        ])
+        meta_target = g_assert
+
+    if item.get("conditions"):
+        quads.append((g_assert, meta_target, _iri(f"{NS['npprop']}conditions"), _str_lit(item["conditions"])))
+    if item.get("value") is not None and str(item.get("value")).strip():
+        quads.append((g_assert, meta_target, _iri(f"{NS['npprop']}value"), _str_lit(item["value"])))
+    if item.get("scope"):
+        quads.append((g_assert, meta_target, _iri(f"{NS['npprop']}scope"), _str_lit(item["scope"])))
+    quads.append((g_assert, meta_target, _iri(f"{NS['npprop']}certainty"), _str_lit(certainty)))
+
+    # 3. Provenance graph
+    quads.append((g_prov, g_assert, _iri(f"{NS['prov']}wasDerivedFrom"), _iri(doc_uri)))
+    quote = ev.get("quote") or item.get("quote") or ""
+    if quote:
+        quads.append((g_prov, g_assert, _iri(f"{NS['npprop']}evidenceQuote"), _str_lit(quote)))
+    ev_type = ev.get("evidence_type") or item.get("evidence_type") or ("table" if ev.get("table") else "direct")
+    quads.append((g_prov, g_assert, _iri(f"{NS['npprop']}evidenceType"), _str_lit(ev_type)))
+    quads.append((g_prov, g_assert, _iri(f"{NS['npprop']}certainty"), _str_lit(certainty)))
+    for field_name, prop_name in (("source", "sourceFile"), ("page", "page"), ("section", "section"), ("paragraph", "paragraph")):
+        val = ev.get(field_name) if ev.get(field_name) is not None else item.get(field_name)
+        if val is not None and str(val).strip() != "":
+            quads.append((g_prov, g_assert, _iri(f"{NS['npprop']}{prop_name}"), _str_lit(val)))
+    tbl = ev.get("table") if isinstance(ev.get("table"), dict) else None
+    if tbl:
+        for tkey, prop_name in (("id", "tableId"), ("row", "tableRow"), ("column", "tableColumn"), ("value", "tableValue")):
+            if tbl.get(tkey) is not None and str(tbl.get(tkey)).strip() != "":
+                quads.append((g_prov, g_assert, _iri(f"{NS['npprop']}{prop_name}"), _str_lit(tbl[tkey])))
+
+    # 4. Pubinfo graph
+    quads.extend([
+        (g_pub, np_node, _iri(f"{NS['dct']}created"), _typed_lit(created_ts, f"{NS['xsd']}dateTime")),
+        (g_pub, np_node, _iri(f"{NS['dct']}identifier"), _str_lit(np_id)),
+        (g_pub, np_node, _iri(f"{NS['pav']}createdBy"), _iri(TOOL_URI)),
+        (g_pub, np_node, _iri(f"{NS['npprop']}attribution"), _str_lit(attribution)),
+    ])
+
+    info = {
+        "np_id": np_id,
+        "subject": subj_txt,
+        "predicate": pred_label,
+        "predicate_iri": pred_iri,
+        "custom_predicate": is_custom,
+        "object": obj_txt,
+        "polarity": "negative" if neg_or_null else "positive",
+        "is_null_result": neg_or_null,
+        "certainty": certainty,
+        "attribution": attribution,
+        "doc_uri": doc_uri,
+        "subject_iri": subj_iri,
+        "object_iri": obj_iri,
     }
-    relations = {}
-    if args.vocab:
-        relations = {entry["name"]: entry.get("uri") for entry in json.loads(read_text(args.vocab))}
-    invalid_ids = set()
-    invalid_lines = set()
-    if args.only_valid:
-        for item in json.loads(read_text(args.check_report))["issues"]:
-            if item["severity"] == "error":
-                where = item["where"]
-                if item.get("code") == "DUPLICATE_NP_ID" and where.get("line") is not None:
-                    # 只跳过后出现的那条，先出现的同名断言照常按自己的问题判断
-                    invalid_lines.add(where["line"])
-                elif isinstance(where.get("np_id"), str) and where["np_id"].strip():
-                    invalid_ids.add(where["np_id"])
-                elif where.get("line") is not None:
-                    invalid_lines.add(where["line"])
+    return quads, info
 
-    created = args.created or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    graphs = []
-    skipped = []
-    unresolved = 0
-    exported = 0
-    exported_ids = set()
-    id_map = {}
-    for line, assertion in read_jsonl(args.assertions):
-        identifier = assertion.get("np_id")
-        if line in invalid_lines or isinstance(identifier, str) and identifier in invalid_ids:
-            skipped.append(identifier or "第 {} 行".format(line))
-            continue
-        if isinstance(identifier, str) and identifier in exported_ids:
-            # 同名 np_id 会生成同名命名图，解析时两条断言会合并成一张图
-            skipped.append("{}（第 {} 行，np_id 重复）".format(identifier, line))
-            continue
-        if isinstance(identifier, str):
-            exported_ids.add(identifier)
-        if args.trusty:
-            group, missing = make_graphs(assertion, sources, relations, args, created,
-                                         identifier=args.base_uri + TRUSTY_PLACEHOLDER)
-            code = trusty_code(group)
-            group = [graph.substitute(TRUSTY_PLACEHOLDER, code) for graph in group]
-            if trusty_code([graph.substitute(code, TRUSTY_PLACEHOLDER) for graph in group]) != code:
-                raise SerializationError("Trusty URI 复算不一致：{}".format(identifier))
-            id_map[str(identifier)] = args.base_uri + code
+
+def replace_placeholder_uri(
+    quads: list[tuple[tuple[str, str, str | None], ...]],
+    old_base: str,
+    new_base: str,
+) -> list[tuple[tuple[str, str, str | None], ...]]:
+    def swap(term: tuple[str, str, str | None]) -> tuple[str, str, str | None]:
+        k, v, dt_iri = term
+        if k == "iri" and v.startswith(old_base):
+            return ("iri", new_base + v[len(old_base):], dt_iri)
+        return term
+
+    return [(swap(g), swap(s), swap(p), swap(o)) for (g, s, p, o) in quads]
+
+
+def render_trig(records: list[dict[str, Any]]) -> str:
+    lines = [
+        f"@prefix {pfx}: <{uri}> ."
+        for pfx, uri in NS.items()
+    ]
+    lines.append("")
+    for rec in records:
+        quads = rec["quads"]
+        by_graph: dict[str, list[tuple[Any, Any, Any]]] = {}
+        for g, s, p, o in quads:
+            by_graph.setdefault(g[1], []).append((s, p, o))
+        for g_iri, triples in by_graph.items():
+            lines.append(f"<{g_iri}> {{")
+            for s, p, o in triples:
+                lines.append(f"    {fmt_rdf_term(s)} {fmt_rdf_term(p)} {fmt_rdf_term(o)} .")
+            lines.append("}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _term_to_jsonld(term: tuple[str, str, str | None]) -> Any:
+    k, v, dtype = term
+    if k == "iri":
+        return {"@id": v}
+    if dtype == f"{NS['xsd']}boolean":
+        return v.lower() == "true"
+    if dtype:
+        return {"@value": v, "@type": dtype}
+    return v
+
+
+def render_jsonld(records: list[dict[str, Any]]) -> dict[str, Any]:
+    nanopubs_out: list[dict[str, Any]] = []
+    for rec in records:
+        by_graph: dict[str, dict[str, dict[str, Any]]] = {}
+        for g, s, p, o in rec["quads"]:
+            g_iri = g[1]
+            s_iri = s[1]
+            p_iri = p[1]
+            g_map = by_graph.setdefault(g_iri, {})
+            node = g_map.setdefault(s_iri, {"@id": s_iri})
+            val = _term_to_jsonld(o)
+            if p_iri == f"{NS['rdf']}type" and isinstance(val, dict) and "@id" in val:
+                node.setdefault("@type", []).append(val["@id"])
+            else:
+                node.setdefault(p_iri, []).append(val)
+
+        graphs = []
+        for g_iri, nodes in by_graph.items():
+            graphs.append({"@id": g_iri, "@graph": list(nodes.values())})
+        nanopubs_out.append({
+            "np_id": rec["info"]["np_id"],
+            "np_uri": rec["np_uri"],
+            "trusty_uri": rec["trusty_uri"],
+            "graphs": graphs,
+        })
+    return {"@context": dict(NS), "nanopublications": nanopubs_out}
+
+
+def self_check_export(records: list[dict[str, Any]], trig_text: str, jsonld_obj: dict[str, Any], use_trusty: bool) -> list[str]:
+    """Verify Trusty hashes, 4-graph completeness, TriG brace balance, and zero bare positive triples on negative assertions."""
+    issues: list[str] = []
+    if trig_text.count("{") != trig_text.count("}"):
+        issues.append("Unbalanced braces in generated TriG")
+    if not isinstance(jsonld_obj.get("nanopublications"), list):
+        issues.append("Invalid JSON-LD structure")
+
+    for rec in records:
+        np_uri = rec["np_uri"]
+        info = rec["info"]
+        quads = rec["quads"]
+        if use_trusty:
+            suffix = np_uri.rsplit("/", 1)[-1]
+            if not TRUSTY_SUFFIX_RE.match(suffix):
+                issues.append(f"Invalid Trusty URI suffix for {info['np_id']}: {suffix}")
+            placeholder_quads = replace_placeholder_uri(quads, np_uri, PLACEHOLDER_NP_URI)
+            recomputed = compute_trusty_suffix(placeholder_quads)
+            if recomputed != suffix:
+                issues.append(f"Trusty hash mismatch for {info['np_id']}: {suffix} != {recomputed}")
+
+        graph_names = {g[1].split("#")[-1] for (g, _, _, _) in quads}
+        if not {"Head", "assertion", "provenance", "pubinfo"}.issubset(graph_names):
+            issues.append(f"Missing required 4 graphs for {info['np_id']}: {graph_names}")
+
+        if info["is_null_result"]:
+            for g, s, p, o in quads:
+                if g[1].endswith("#assertion") and s[1] == info["subject_iri"] and p[1] == info["predicate_iri"] and o[1] == info["object_iri"]:
+                    issues.append(f"Bare positive triple leaked in negative/null assertion {info['np_id']}")
+
+    return issues
+
+
+def load_assertions(path: pathlib.Path) -> list[dict[str, Any]]:
+    raw = path.read_text(encoding="utf-8").strip()
+    if not raw:
+        return []
+    if path.suffix.lower() == ".jsonl" or ("\n" in raw and not raw.startswith("[") and not raw.startswith("{")):
+        out: list[dict[str, Any]] = []
+        for line in raw.splitlines():
+            line = line.strip()
+            if line:
+                obj = json.loads(line)
+                if isinstance(obj, dict):
+                    out.append(obj)
+        return out
+    parsed = json.loads(raw)
+    if isinstance(parsed, list):
+        return [x for x in parsed if isinstance(x, dict)]
+    if isinstance(parsed, dict):
+        for k in ("nanopublications", "assertions", "items"):
+            if isinstance(parsed.get(k), list):
+                return [x for x in parsed[k] if isinstance(x, dict)]
+        return [parsed]
+    return []
+
+
+def export_nanopubs(
+    assertions: list[dict[str, Any]],
+    index_data: dict[str, Any] | None = None,
+    meta_override: dict[str, Any] | None = None,
+    base_uri: str = DEFAULT_BASE_URI,
+    use_trusty: bool = True,
+    created_ts: str | None = None,
+) -> tuple[list[dict[str, Any]], str, dict[str, Any], list[dict[str, Any]], list[str]]:
+    ts = created_ts or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if not base_uri.endswith(("/", "#")):
+        base_uri += "/"
+
+    records: list[dict[str, Any]] = []
+    jsonl_items: list[dict[str, Any]] = []
+
+    for idx, item in enumerate(assertions, 1):
+        work_item = dict(item)
+        work_item.setdefault("np_id", f"np-{idx:03d}")
+        doc_uri = resolve_doc_uri(work_item, index_data, meta_override)
+
+        if use_trusty:
+            p_quads, info = build_nanopub_quads(work_item, PLACEHOLDER_NP_URI, doc_uri, ts)
+            suffix = compute_trusty_suffix(p_quads)
+            np_uri = f"{base_uri}{suffix}"
+            quads = replace_placeholder_uri(p_quads, PLACEHOLDER_NP_URI, np_uri)
+            trusty_uri = np_uri
         else:
-            group, missing = make_graphs(assertion, sources, relations, args, created)
-            id_map[str(identifier)] = args.base_uri + quote(str(identifier), safe="")
-        graphs.extend(group)
-        unresolved += missing
-        exported += 1
+            np_uri = f"{base_uri}{work_item['np_id']}"
+            quads, info = build_nanopub_quads(work_item, np_uri, doc_uri, ts)
+            trusty_uri = None
 
-    prefix_lines = ["@prefix {}: <{}> .".format(key, value) for key, value in PREFIXES.items()]
-    trig = "\n".join(prefix_lines) + "\n\n" + "\n\n".join(graph.trig() for graph in graphs) + "\n"
-    jsonld = {"@context": PREFIXES, "@graph": [graph.jsonld() for graph in graphs]}
-    verify(trig, jsonld)
-    write_atomic(args.out_trig, trig)
-    write_json(args.out_jsonld, jsonld)
-    if args.id_map:
-        write_json(args.id_map, {"base_uri": args.base_uri, "trusty": bool(args.trusty), "created": created,
-                                 "exported": exported, "skipped": [str(item) for item in skipped], "ids": id_map})
-    print("导出 {} 条，跳过 {} 条{}".format(exported, len(skipped), "（Trusty URI，RA 码已复算核对）" if args.trusty else ""))
-    if skipped:
-        print("跳过 {}".format(", ".join(" ".join(str(item).split()) for item in skipped)))
-    if unresolved:
-        print("{} 条证据缺少可用的来源 IRI".format(unresolved))
-    print(args.out_trig)
-    print(args.out_jsonld)
+        records.append({
+            "np_uri": np_uri,
+            "trusty_uri": trusty_uri,
+            "quads": quads,
+            "info": info,
+        })
+        norm_item = dict(work_item)
+        norm_item.update({
+            "np_uri": np_uri,
+            "trusty_uri": trusty_uri,
+            "predicate_iri": info["predicate_iri"],
+            "custom_predicate": info["custom_predicate"],
+            "polarity": info["polarity"],
+            "is_null_result": info["is_null_result"],
+            "doc_uri": doc_uri,
+            "created": ts,
+        })
+        jsonl_items.append(norm_item)
+
+    trig_text = render_trig(records)
+    jsonld_obj = render_jsonld(records)
+    issues = self_check_export(records, trig_text, jsonld_obj, use_trusty)
+    return records, trig_text, jsonld_obj, jsonl_items, issues
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--assertions", type=Path, required=True)
-    parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--vocab", type=Path, help="可选关系词表，用于指定谓词 IRI")
-    parser.add_argument("--base-uri", default="http://example.org/np/")
-    parser.add_argument("--created", type=created_at)
-    parser.add_argument("--creator")
-    parser.add_argument("--out-trig", type=Path, required=True)
-    parser.add_argument("--out-jsonld", type=Path, required=True)
-    parser.add_argument("--only-valid", action="store_true")
-    parser.add_argument("--check-report", type=Path)
-    parser.add_argument("--trusty", action="store_true",
-                        help="用内容哈希（RA 码）作 nanopub IRI：<base-uri>RA…；np_id 写进 pubinfo 的 dct:identifier")
-    parser.add_argument("--id-map", type=Path, help="写出 np_id → nanopub IRI 的对照表（JSON）")
-    args = parser.parse_args()
-    if args.only_valid and args.check_report is None:
-        parser.error("--only-valid 需要 --check-report")
-    if args.out_trig.resolve() == args.out_jsonld.resolve():
-        parser.error("两个输出文件路径必须不同")
-    try:
-        export(args)
-    except SerializationError as exc:
-        print("np_export 自检失败：" + " ".join(str(exc).split()))
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Deterministic 4-graph Nanopublication exporter (TriG / JSON-LD / JSONL).")
+    ap.add_argument("--assertions", help="Input assertions JSON/JSONL file")
+    ap.add_argument("--index", help="Optional np_index.json for DOI/local_urn resolution")
+    ap.add_argument("--metadata", help="Optional metadata JSON override")
+    ap.add_argument("--out-dir", default=os.environ.get("CASE_OUTPUT_DIR", "/app/output"))
+    ap.add_argument("--trig", help="Explicit output path for nanopubs.trig")
+    ap.add_argument("--jsonld", help="Explicit output path for nanopubs.jsonld")
+    ap.add_argument("--jsonl", help="Explicit output path for nanopublications.jsonl")
+    ap.add_argument("--base-uri", default=DEFAULT_BASE_URI)
+    ap.add_argument("--no-trusty", action="store_true", help="Disable Trusty URI hashing")
+    ap.add_argument("--created", help="Deterministic ISO-8601 UTC timestamp")
+    ap.add_argument("--dump-vocab", action="store_true", help="Print recommended controlled relation vocabulary and exit")
+    args = ap.parse_args(argv)
+
+    if args.dump_vocab:
+        print(json.dumps({"controlled_vocabulary": CONTROLLED_VOCAB, "total": len(VOCAB_SET)}, ensure_ascii=False, indent=2))
+        return 0
+
+    if not args.assertions:
+        ap.error("--assertions is required unless --dump-vocab is set")
+
+    assertions = load_assertions(pathlib.Path(args.assertions))
+    index_data = json.loads(pathlib.Path(args.index).read_text(encoding="utf-8")) if args.index and pathlib.Path(args.index).is_file() else None
+    meta_override = json.loads(pathlib.Path(args.metadata).read_text(encoding="utf-8")) if args.metadata and pathlib.Path(args.metadata).is_file() else None
+
+    records, trig_text, jsonld_obj, jsonl_items, issues = export_nanopubs(
+        assertions=assertions,
+        index_data=index_data,
+        meta_override=meta_override,
+        base_uri=args.base_uri,
+        use_trusty=not args.no_trusty,
+        created_ts=args.created,
+    )
+    if issues:
+        print(f"np_export self-check FAILED: {issues}", file=sys.stderr)
         return 1
-    except Exception as exc:
-        print("np_export: " + " ".join(str(exc).split()), file=sys.stderr)
-        return 1
+
+    out_dir = pathlib.Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    trig_path = pathlib.Path(args.trig) if args.trig else out_dir / "nanopubs.trig"
+    jsonld_path = pathlib.Path(args.jsonld) if args.jsonld else out_dir / "nanopubs.jsonld"
+    jsonl_path = pathlib.Path(args.jsonl) if args.jsonl else out_dir / "nanopublications.jsonl"
+
+    trig_path.parent.mkdir(parents=True, exist_ok=True)
+    jsonld_path.parent.mkdir(parents=True, exist_ok=True)
+    jsonl_path.parent.mkdir(parents=True, exist_ok=True)
+
+    trig_path.write_text(trig_text, encoding="utf-8")
+    jsonld_path.write_text(json.dumps(jsonld_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    jsonl_path.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in jsonl_items) + ("\n" if jsonl_items else ""), encoding="utf-8")
+
+    print(
+        f"np_export OK | count={len(records)} | trusty={not args.no_trusty} "
+        f"| trig={trig_path} | jsonld={jsonld_path} | jsonl={jsonl_path}"
+    )
     return 0
 
 
