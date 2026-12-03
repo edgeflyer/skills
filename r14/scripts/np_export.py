@@ -1,6 +1,7 @@
 """Serialize nanopublications as matching TriG and JSON-LD datasets."""
 
 import argparse
+import base64
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -31,6 +32,30 @@ DATE_TIME = re.compile(
 
 class SerializationError(ValueError):
     pass
+
+
+# Trusty URI（RA 模块思路）：先用占位符生成整篇 nanopub，对排序去重后的四元组按
+# "图 / 主语 / 谓语 / 宾语" 逐项序列化后取 SHA-256，base64url 去掉补位，前缀 RA，共 45 个字符；
+# 再把占位符换成这个码。内容任何一处改动都会让码变化，可用 trusty_code() 复算核对。
+TRUSTY_PLACEHOLDER = "~~~ARTIFACTCODE~~~"
+XSD_STRING = "http://www.w3.org/2001/XMLSchema#string"
+
+
+def trusty_code(graphs, placeholder=TRUSTY_PLACEHOLDER):
+    def term(value):
+        return value.replace(placeholder, " ") + "\n"
+
+    quads = set()
+    for graph in graphs:
+        for subject, predicate, obj in graph.triples:
+            if "@id" in obj:
+                value = term(obj["@id"])
+            else:
+                text = obj["@value"].replace("\\", "\\\\").replace("\n", "\\n")
+                value = "^" + obj.get("@type", XSD_STRING) + " " + text + "\n"
+            quads.add((term(graph.name), term(subject), term(predicate), value))
+    digest = hashlib.sha256("".join("".join(quad) for quad in sorted(quads)).encode("utf-8")).digest()
+    return "RA" + base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
 
 
 def read_text(path):
@@ -178,6 +203,13 @@ class NamedGraph:
         lines.append("}")
         return "\n".join(lines)
 
+    def substitute(self, old, new):
+        graph = NamedGraph(self.name.replace(old, new))
+        for subject, predicate, obj in self.triples:
+            obj = {key: value.replace(old, new) if key != "@value" else value for key, value in obj.items()}
+            graph.triples.append((subject.replace(old, new), predicate.replace(old, new), obj))
+        return graph
+
     def jsonld(self):
         nodes = {}
         for subject, predicate, obj in self.triples:
@@ -186,11 +218,11 @@ class NamedGraph:
         return {"@id": self.name, "@graph": list(nodes.values())}
 
 
-def make_graphs(assertion, sources, relations, args, created):
+def make_graphs(assertion, sources, relations, args, created, identifier=None):
     np, prov, dct, pav, rdf, rdfs, xsd = PREFIXES.values()
     base = args.base_uri
     vocab = base + "vocab#"
-    identifier = base + quote(assertion["np_id"], safe="")
+    identifier = identifier or base + quote(assertion["np_id"], safe="")
     head, facts, provenance, pubinfo = (
         NamedGraph(identifier + "#" + name)
         for name in ("Head", "assertion", "provenance", "pubinfo")
@@ -259,6 +291,8 @@ def make_graphs(assertion, sources, relations, args, created):
         provenance.add(facts.name, vocab + predicate, assertion.get(key))
 
     pubinfo.add(identifier, dct + "created", created, datatype=xsd + "dateTime")
+    if getattr(args, "trusty", False):
+        pubinfo.add(identifier, dct + "identifier", assertion.get("np_id"))
     pubinfo.add(identifier, dct + "creator", args.creator)
     pubinfo.add(identifier, pav + "version", "1")
     for document, metadata in referenced.items():
@@ -349,6 +383,7 @@ def export(args):
     unresolved = 0
     exported = 0
     exported_ids = set()
+    id_map = {}
     for line, assertion in read_jsonl(args.assertions):
         identifier = assertion.get("np_id")
         if line in invalid_lines or isinstance(identifier, str) and identifier in invalid_ids:
@@ -360,7 +395,17 @@ def export(args):
             continue
         if isinstance(identifier, str):
             exported_ids.add(identifier)
-        group, missing = make_graphs(assertion, sources, relations, args, created)
+        if args.trusty:
+            group, missing = make_graphs(assertion, sources, relations, args, created,
+                                         identifier=args.base_uri + TRUSTY_PLACEHOLDER)
+            code = trusty_code(group)
+            group = [graph.substitute(TRUSTY_PLACEHOLDER, code) for graph in group]
+            if trusty_code([graph.substitute(code, TRUSTY_PLACEHOLDER) for graph in group]) != code:
+                raise SerializationError("Trusty URI 复算不一致：{}".format(identifier))
+            id_map[str(identifier)] = args.base_uri + code
+        else:
+            group, missing = make_graphs(assertion, sources, relations, args, created)
+            id_map[str(identifier)] = args.base_uri + quote(str(identifier), safe="")
         graphs.extend(group)
         unresolved += missing
         exported += 1
@@ -371,7 +416,10 @@ def export(args):
     verify(trig, jsonld)
     write_atomic(args.out_trig, trig)
     write_json(args.out_jsonld, jsonld)
-    print("导出 {} 条，跳过 {} 条".format(exported, len(skipped)))
+    if args.id_map:
+        write_json(args.id_map, {"base_uri": args.base_uri, "trusty": bool(args.trusty), "created": created,
+                                 "exported": exported, "skipped": [str(item) for item in skipped], "ids": id_map})
+    print("导出 {} 条，跳过 {} 条{}".format(exported, len(skipped), "（Trusty URI，RA 码已复算核对）" if args.trusty else ""))
     if skipped:
         print("跳过 {}".format(", ".join(" ".join(str(item).split()) for item in skipped)))
     if unresolved:
@@ -392,6 +440,9 @@ def main():
     parser.add_argument("--out-jsonld", type=Path, required=True)
     parser.add_argument("--only-valid", action="store_true")
     parser.add_argument("--check-report", type=Path)
+    parser.add_argument("--trusty", action="store_true",
+                        help="用内容哈希（RA 码）作 nanopub IRI：<base-uri>RA…；np_id 写进 pubinfo 的 dct:identifier")
+    parser.add_argument("--id-map", type=Path, help="写出 np_id → nanopub IRI 的对照表（JSON）")
     args = parser.parse_args()
     if args.only_valid and args.check_report is None:
         parser.error("--only-valid 需要 --check-report")

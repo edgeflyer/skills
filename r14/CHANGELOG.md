@@ -1,5 +1,22 @@
 # 更新记录
 
+## 0.3（2026-12-03）
+
+本轮把多步流程合并成两个入口脚本，并把 Trusty URI、契约字段自动判定和交付物自动生成固化进脚本。
+
+### 改了什么
+- `scripts/r14_prepare.py`（新）：probe + source_index 合并成一条命令。stdout 输出契约字段清单（名称/类型/去向/已写或待写）、输入文献摘要（来源、段落/表格计数）与每篇可提炼的候选断言数提示；自动把能自动填的契约字段（case_id、publication_metadata）写进 result.json，无 DOI 填 null 并记 not_reported；生成 $WORK/units.jsonl、$WORK/source.json。
+- `scripts/r14_finish.py`（新）：np_check + np_export + verify_quotes + finalize 合并成一条命令。np_export 以 --only-valid + --trusty 导出；自动交付 nanopubs.trig、nanopubs.jsonld、nanopublications.jsonl、np_check_report.json；自动生成 verification（four_graphs 四图结构完整、trusty_uri RA 码合法、quotes_verbatim 证据逐字回查、rejected_candidates 记录、contract_fields_filled）；必填契约字段全部填满 → status=success，否则 partial；result.json 只留 case_id、契约字段、status、verification、audit_file，目标 < 40 KB，审计字段进 audit.json。
+- `scripts/np_export.py`：新增 `--trusty`（用内容哈希 RA 码作 nanopub IRI，导出前复算核对；np_id 写进 pubinfo 的 dct:identifier）与 `--id-map`（np_id → IRI 对照表）。这两项改动为 0.3 一并提交。
+- `SKILL.md`：重写为契约优先的三步流程（prepare → 逐篇提炼断言 → finish，3 个命令块），保留四图结构、Trusty URI 生成规则、严格证据回查、无依据候选进 rejected_candidates 等核心规则，并保留 ## Workflow / ## Validation / ## Failure Modes / ## Budget 四节；由 9.4 KB 精简到约 5.5 KB。
+- `references/`：新增 `rules.md`（硬规则，流程规则的权威版本）、`schema.md`（NP 字段字典：断言字段、四图内容、URI 生成、证据锚点）、`evidence.md`（失败模式与修复对照，数据只来自 tests/test_r14_np.py 与 sim/runs/r14-*）。
+- `README.md`：脚本表加入两个新入口脚本，本地走查命令改为合并流程，references 描述与实际文件一致。
+
+### 验证
+- `python3 -m unittest tests.test_r14_np`：本题全部测试通过（原有断言与合并流程无冲突，未改动测试）。
+- `python3 tools/build.py r14 --strict`：OK（文件数与总 KB 见门禁报告）。
+- 干跑（/tmp 临时目录 + evals/r14/case1/input）：r14_prepare.py 输出契约字段"已写/待写"清单与候选断言提示；按 expected.md 用 result_tool.py set 补写待写字段后 r14_finish.py 一次跑完校验、Trusty 导出、逐字回查与封存，status=success、result.json < 40 KB、TriG/JSON-LD/报告真实交付。
+
 ## 0.2（2026-12-02）
 
 本轮只处理一类问题：**表格里的数值没有绑定到表、行、列**。
