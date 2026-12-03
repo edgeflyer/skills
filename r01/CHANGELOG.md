@@ -1,5 +1,19 @@
 # 更新记录
 
+## 0.5.0（2026-12-03）
+
+### 1. `SKILL.md` 升级为高密度专家手册（约 12.8 KB）
+- 将 `references/rules.md` 中最关键的领域判断标准内联精炼进 `SKILL.md`，系统补齐五大方法论板块：多栏版面与阅读顺序修复、复杂表格与跨页续表保真（多层表头展开、表注强制绑定）、公式/图题注与扫描图片页处理（原生文字层 vs OCR/目读预览严格区分）、有据问答与数值严密性（原文直接事实 / 可复算推导 / 原文未报告三类分层）、多任务体裁自适应（全结构化、定向问答、专项提取、已有解析稿纠错核改与独立文件/内联契约处理）。
+
+### 2. `r01_finish.py` 精准增强（100% 向后兼容）
+- **交付路径实存检查**（`deliverables_exist`）：检查 `result.json` 中指向交付文件的字符串路径字段是否在输出目录中真实存在，缺失时在 `verification` 与“需要修复”清单明确报出。
+- **Markdown 排版质量非阻断自检**（`markdown_quality`）：仅记录 warning 到 `finish_report.json` 与 `verification`，不阻断退出码或 `status`；检查交付 Markdown 非空、代码块围栏闭合及大量乱码替换符（`\ufffd`），定位行号与邻近区块供人工/OCR 复核。
+- **`check_numbers` 精准定位提示**：对于未出现在缩短后的 `quote` 中、但实际存在于对应 `unit_id` 区块原文里的数字，定位所在原句并提示将其纳入 `quote`，减少误判与返工。
+
+### 3. `r01_prepare.py` 边界稳健性加固
+- `md_name_from` 兼容 `task.md` 中无反引号的 `.md` 文件名并维持 `task.md` 最高优先级；多 PDF 输入去重并列出其余 PDF。
+- 纯扫描无文字层 PDF 与空表/无公式论文在数组/对象/字符串路径契约下均正确落盘与赋值，不误降级为 `partial`。
+
 ## 0.4.1（2026-12-03）
 
 - **最小调用示例改成 0.4 的实际流程**：`examples/` 原来演示的是 0.3 的逐条命令（`pdf_layout` → `pdf_tables` → `pdf_audit`），没有 result.json。现在用合成样例 PDF（第 4 页是没有文字层的图像页）、带 `answers` 字段的契约和两道问题，实际跑通 `r01_prepare.py` → 写入预先准备的答案 → `r01_finish.py`；输出里有完整的 result.json（status=success、parse_status=partial、7 项检查全部通过）和两个脚本的 stdout。示例生成器在 result.json 不是 success 或含本机路径时直接报错。

@@ -29,7 +29,7 @@ python3 scripts/r01_finish.py             # 7 项检查 + status 判定 + finali
 | 脚本 | 作用 |
 |---|---|
 | `scripts/r01_prepare.py` | 一条命令：probe → pdf_layout → pdf_tables → pdf_audit → render_pages → 组装 blocks / 逻辑表 / 公式 / 图 / 逐页清单 / 章节结构 / 不可读区域，按契约字段名写进 result.json 并交付文件；识别 task.md 里的问题并生成作答骨架 |
-| `scripts/r01_finish.py` | 收尾：引文逐字核对、7 项 verification、status 判定、调用 finalize（`--keep parse_status,unreadable_regions`）、result.json 紧凑排版（数组每项一行） |
+| `scripts/r01_finish.py` | 收尾：引文逐字核对、7 项核心 verification + 交付路径实存检查 + Markdown 非阻断质检、status 判定、调用 finalize（`--keep parse_status,unreadable_regions`）、result.json 紧凑排版（数组每项一行） |
 | `scripts/pdf_layout.py` | 版面解析：栏识别、阅读顺序、页眉页脚、标题层级、题注、参考文献、公式、断词合并（复合词保留连字符）、OCR 降级；跨页/跨栏续接互链；按字号和基线还原上下标（`text_markup`）；正文句不当题注，图内文字标 `figure_text` |
 | `scripts/pdf_tables.py` | 表格抽取（PyMuPDF find_tables / pdfplumber / 词框），题注匹配，跨页续表合并 |
 | `scripts/pdf_audit.py` | 逐页覆盖率、重复块、顺序缺口、不可读页、表格行列一致性 |

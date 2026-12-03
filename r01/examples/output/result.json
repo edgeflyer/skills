@@ -51,7 +51,9 @@
   "quotes_verbatim": {"pass":true,"quotes":4,"not_found":0,"wrong_locator":0,"table_row_quotes":0,"blocks_text_edited":0},
   "numbers_grounded": {"pass":true,"checked":1},
   "table_consistency": {"pass":true,"tables":1,"in_result":1,"cell_refs":1},
-  "missing_info_declared": {"pass":true,"not_reported_answers":0,"unreadable_pages":[4]}
+  "missing_info_declared": {"pass":true,"not_reported_answers":0,"unreadable_pages":[4]},
+  "deliverables_exist": {"pass":true,"checked":1},
+  "markdown_quality": {"pass":true,"files_checked":1,"warnings":0}
  },
  "audit_file": "audit.json"
 }

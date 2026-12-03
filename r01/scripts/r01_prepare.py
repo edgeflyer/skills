@@ -495,12 +495,16 @@ def classify(field):
 def md_name_from(task_md, contract_fields, override):
     if override:
         return override
+    skip_md = ("task.md", "readme.md", "skill.md", "changelog.md")
     for m in re.finditer(r"`([^`\s/]+\.md)`", task_md or ""):
-        if m.group(1).lower() not in ("task.md", "readme.md", "skill.md"):
+        if m.group(1).lower() not in skip_md:
+            return m.group(1)
+    for m in re.finditer(r"(?<![/\w.-])([A-Za-z0-9_.-]+\.md)\b", task_md or ""):
+        if m.group(1).lower() not in skip_md:
             return m.group(1)
     for f in contract_fields:
         m = re.search(r"([A-Za-z0-9_.-]+\.md)\b", f.get("description") or "")
-        if m and m.group(1).lower() not in ("task.md", "readme.md"):
+        if m and m.group(1).lower() not in skip_md:
             return m.group(1)
     for f in contract_fields:
         if classify(f) == "markdown" and re.match(r"^[a-z][a-z0-9_]*$", f["name"]):
@@ -569,13 +573,14 @@ def main():
 
     pdf = a.pdf
     if not pdf:
-        cands = sorted(glob.glob(os.path.join(a.input, "**", "*.pdf"), recursive=True) +
-                       glob.glob(os.path.join(a.input, "**", "*.PDF"), recursive=True))
+        cands = sorted(set(glob.glob(os.path.join(a.input, "**", "*.pdf"), recursive=True) +
+                           glob.glob(os.path.join(a.input, "**", "*.PDF"), recursive=True)))
         named = [c for c in cands if os.path.basename(c) in (task_md or "")]
         pdf = (named or cands or [None])[0]
         if len(cands) > 1:
-            print("注意：输入里有 %d 个 PDF，本次处理 %s；其他的用 r01_prepare.py <PDF> 另跑（换 --work 子目录）"
-                  % (len(cands), os.path.basename(pdf)))
+            others = [os.path.basename(c) for c in cands if c != pdf]
+            print("注意：输入里有 %d 个 PDF，本次处理 %s（其余：%s）；其他的用 r01_prepare.py <PDF> 另跑（换 --work 子目录）"
+                  % (len(cands), os.path.basename(pdf), ", ".join(others[:5])))
     if not pdf or not os.path.isfile(pdf):
         print("!! 没找到 PDF（输入目录 %s）。读 task.md 确认材料；没有 PDF 就按契约如实写 status 和原因。" % a.input)
         sys.exit(2)
@@ -682,8 +687,10 @@ def main():
 
     deliver(os.path.join(R, "document.md"), md_name, "按阅读顺序的结构化全文（每块前有 <!-- unit_id --> 锚点）")
     deliver(blocks_path, "blocks.jsonl", "全部区块原始记录（页码、坐标、类型、阅读序号、章节、逐字原文）")
-    if tables:
+    want_tables_file = any(classify(f) == "tables" and f.get("type") == "string" for f in fields)
+    if tables or want_tables_file:
         deliver(os.path.join(R, "tables_logical.json"), "tables.json", "逻辑表（续表已合并，含表头层级、数据行、表注、分段定位）")
+    if tables:
         deliver(os.path.join(R, "tables"), "tables", "每张表（含合并后的续表）的 CSV")
     deliver(os.path.join(R, "page_inventory.json"), "page_inventory.json", "逐页清单（印刷页码、栏数、文字层、覆盖率、页眉页脚、内容范围）")
     deliver(os.path.join(R, "structure.json"), "structure.json", "标题、署名单位、摘要、章节树、图、公式、脚注、参考文献")
@@ -695,6 +702,7 @@ def main():
     r = load_json(rp, None)
     if not isinstance(r, dict):
         r = {"case_id": probe.get("case_id")}
+    all_unreadable = bool(pages) and not blocks and len(unread) >= len(pages)
     plan = []
     for f in fields:
         name, t = f["name"], f.get("type")
@@ -718,9 +726,29 @@ def main():
                 r[name] = val
                 plan.append((name, t, "已写", "%s：%s 项（脚本自动，待核对）" % (key, len(val))))
         elif key:
-            if key in ("tables", "equations", "figures", "footnotes", "references", "unreadable_regions") and t in ("array", None):
-                r[name] = []
-                plan.append((name, t, "已写", "%s：原文未检出（已写 []，核对确无此类元素时保持即可）" % key))
+            if key in ("tables", "equations", "figures", "footnotes", "references", "unreadable_regions"):
+                if t == "string":
+                    fname = {"tables": "tables.json", "page_inventory": "page_inventory.json"}.get(key, "structure.json")
+                    r[name] = fname
+                    plan.append((name, t, "已写", "文件 %s（原文未检出此类元素，已写空结构）" % fname))
+                elif t == "object":
+                    r[name] = {"items": [], "count": 0}
+                    plan.append((name, t, "已写", "%s：原文未检出（已写空对象，核对确无此类元素时保持即可）" % key))
+                elif t in ("array", None):
+                    r[name] = []
+                    plan.append((name, t, "已写", "%s：原文未检出（已写 []，核对确无此类元素时保持即可）" % key))
+                else:
+                    plan.append((name, t, "空", "%s：脚本没有找到内容，核对后如实写“不存在/未报告”" % key))
+            elif key == "blocks" and all_unreadable:
+                if t == "string":
+                    r[name] = "blocks.jsonl"
+                    plan.append((name, t, "已写", "文件 blocks.jsonl（全扫描无文字层 PDF，不可读页已登记）"))
+                elif t == "object":
+                    r[name] = {"items": [], "count": 0}
+                    plan.append((name, t, "已写", "blocks：全扫描无文字层 PDF，原文无文字块（已写空对象，不可读页已登记）"))
+                else:
+                    r[name] = []
+                    plan.append((name, t, "已写", "blocks：全扫描无文字层 PDF，原文无文字块（已写 []，不可读页已登记在 unreadable_regions）"))
             else:
                 plan.append((name, t, "空", "%s：脚本没有找到内容，核对后如实写“不存在/未报告”" % key))
         elif name in ("status", "status_reason"):

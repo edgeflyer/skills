@@ -4,14 +4,16 @@
 用法：
   python3 r01_finish.py [--status auto|success|partial|unknown|refused] [--reason "原因"] [--keep 字段1,字段2]
 
-7 项检查（写进 result.json 的 verification，明细在 $CASE_WORK_DIR/r01/finish_report.json）：
+7 项核心检查 + 交付路径实存检查 + Markdown 非阻断质检（写进 result.json 的 verification，明细在 $CASE_WORK_DIR/r01/finish_report.json）：
   required_fields_filled  契约必填字段都有值；问答类条目的 answer 不为空
   contract_coverage       已填契约字段数 / 契约字段总数
   page_range_valid        所有 page 在 1..总页数内，所有 unit_id 都存在
   quotes_verbatim         每条 quote 都能逐字回到原文（verify_quotes.py）；blocks 文本与提取器原文一致
-  numbers_grounded        带 quote 的答案里，每个数字都能在它的 quote 或所指区块原文里找到
+  numbers_grounded        带 quote 的答案里，每个数字都能在它的 quote 里找到（若在对应 unit_id 原文里，给出精确原句提示）
   table_consistency       逻辑表每行列数一致、n_rows 与分段行号一致；{table,row,column,value} 与表格单元格一致
   missing_info_declared   无文字层/低覆盖率页都在 unreadable_regions 或 uncertainty 里登记；答“未报告”时 uncertainty 有记录
+  deliverables_exist      result.json 中指向交付文件的字符串路径字段均在输出目录真实存在
+  markdown_quality        非阻断自检（仅记 warning）：交付 Markdown 非空、代码块围栏闭合、无大量 \ufffd 乱码替换符
 status（--status auto，默认）：必填字段都填满 → success；否则 partial 并写明缺了什么。
   材料缺陷（扫描页、无文字层、原文未报告）不降级，记在 parse_status / unreadable_regions / uncertainty。
   模型此前自己设的 refused / unknown 保留；确实没做完时显式传 --status partial --reason "…"。
@@ -40,12 +42,35 @@ UID = re.compile(r"^S\d+-p\d+-b\d+$")
 AUTO_FIELDS_SKIP_NUMBERS = ("blocks", "page_inventory")
 ALLOW_EMPTY_LIST = re.compile(r"table|equation|formula|math|figure|image|plate|footnote|reference|bibliograph|unreadable|illegible", re.I)
 NOT_EMPTY_GUARD = re.compile(r"answer|qa\b|\bqa_|question|block|page", re.I)
+BLOCKS_FIELD_RE = re.compile(r"block|unit|paragraph|segment|chunk|reading_order", re.I)
+DELIVERABLE_EXT = re.compile(
+    r"\.(?:md|markdown|json|jsonl|csv|tsv|txt|html|xml|tex|bib|png|jpe?g|svg|pdf|ya?ml|xlsx|docx)$", re.I
+)
+PATH_FIELD_NAME = re.compile(
+    r"(?:^|_)(?:path|file|filepath|md|markdown|article|document|report|csv|tsv|json|jsonl|html|dir|folder)$", re.I
+)
+URI_PREFIX = re.compile(r"^(?:https?|ftp|mailto|doi|urn):", re.I)
+MD_EXT = re.compile(r"\.(?:md|markdown)$", re.I)
+MD_ANCHOR = re.compile(r"<!--\s*(S\d+-p\d+-b\d+)\b")
 
 
 def is_valid_empty_collection(name, val):
     if name in ("uncertainty", "uncertainties", "limitations", "warnings", "conflicts") and val in ({}, []):
         return True
     return val == [] and bool(ALLOW_EMPTY_LIST.search(name)) and not bool(NOT_EMPTY_GUARD.search(name))
+
+
+def is_all_pages_unreadable(r):
+    ps = r.get("parse_status")
+    if not isinstance(ps, dict):
+        return False
+    total = ps.get("pages_total")
+    if not isinstance(total, int) or total <= 0:
+        return False
+    if ps.get("pages_with_text") or ps.get("pages_ocr"):
+        return False
+    unread = r.get("unreadable_regions")
+    return isinstance(unread, list) and len(unread) >= total
 
 
 def env_dir(name, default):
@@ -140,12 +165,15 @@ def num_in(x, text):
 
 def check_required(r, fields):
     missing, empty_answers = [], []
+    all_unreadable = is_all_pages_unreadable(r)
     for f in fields:
         n = f["name"]
         if n in ("status", "status_reason", "case_id") or not f.get("required", True):
             continue
         val = r.get(n)
         if is_valid_empty_collection(n, val):
+            continue
+        if all_unreadable and val == [] and BLOCKS_FIELD_RE.search(n) and not re.search(r"answer|qa\b|\bqa_|question", n, re.I):
             continue
         if is_empty(val):
             missing.append(n)
@@ -267,8 +295,25 @@ def check_quotes(work, output, r, names, units_by_id):
             "edited_list": edited[:10]}
 
 
+def find_number_sentence(x, text):
+    """从区块原文中定位包含数字 x 的所在原句/原行，便于提示把原句纳入 quote。"""
+    if not text:
+        return None
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or not num_in(x, line):
+            continue
+        parts = re.split(r"(?<=[.!?。！？])\s+(?=[A-Z\u4e00-\u9fff(\[\"“])|(?<=[。！？])", line)
+        for seg in parts:
+            seg = seg.strip()
+            if seg and num_in(x, seg):
+                return seg[:140]
+        return line[:140]
+    return None
+
+
 def check_numbers(r, names, units_by_id):
-    checked, bad = 0, []
+    checked, bad, in_unit_hints = 0, [], []
     for n in names:
         if n in AUTO_FIELDS_SKIP_NUMBERS:
             continue
@@ -282,11 +327,36 @@ def check_numbers(r, names, units_by_id):
             if not ans or (k == "value" and "quote" in d and ans == d.get("quote")):
                 continue
             src = " ".join(q.get("quote", "") for q in qs)
+            uids = []
+            for q in qs:
+                u = q.get("unit_id")
+                if isinstance(u, str) and u not in uids:
+                    uids.append(u)
+            if isinstance(d.get("unit_id"), str) and d["unit_id"] not in uids:
+                uids.append(d["unit_id"])
             for x in numbers(ans):
                 checked += 1
                 if not num_in(x, src):
-                    bad.append("%s.%s: %s" % (path, k, x))
-    return {"pass": not bad, "checked": checked, "ungrounded": bad[:10]}
+                    found_uid, found_sent = None, None
+                    for uid in uids:
+                        u = (units_by_id or {}).get(uid)
+                        if u and num_in(x, u.get("text", "")):
+                            found_uid = uid
+                            found_sent = find_number_sentence(x, u.get("text", ""))
+                            break
+                    if found_uid:
+                        hint = {"path": "%s.%s" % (path, k), "number": x, "unit_id": found_uid,
+                                "sentence": found_sent or ""}
+                        in_unit_hints.append(hint)
+                        bad.append("%s.%s: %s（存在于 %s 原文，请把该原句纳入 quote：%s）" % (
+                            path, k, x, found_uid, (found_sent or "")[:100]))
+                    else:
+                        bad.append("%s.%s: %s" % (path, k, x))
+    out = {"pass": not bad, "checked": checked, "ungrounded": bad[:10]}
+    if in_unit_hints:
+        out["in_unit"] = len(in_unit_hints)
+        out["in_unit_hints"] = in_unit_hints[:10]
+    return out
 
 
 def find_table(tables, ref):
@@ -393,6 +463,113 @@ def check_missing(r, pages, names):
             "not_reported_answers": nr_answers, "uncertainty_has_entries": nr_declared}
 
 
+def check_deliverables(r, fields, all_names, output):
+    """检查 result.json 中指向交付文件的字符串路径字段是否在输出目录中真实存在。"""
+    field_meta = {f["name"]: f for f in (fields or []) if isinstance(f, dict) and f.get("name")}
+    checked, missing = [], []
+    skip = {"case_id", "status", "status_reason", "audit_file"}
+    for n in all_names:
+        if n in skip:
+            continue
+        val = r.get(n)
+        if not isinstance(val, str):
+            continue
+        s = val.strip()
+        if not s or "\n" in s or "\r" in s or len(s) > 240 or URI_PREFIX.match(s) or NOT_REPORTED.fullmatch(s):
+            continue
+        f = field_meta.get(n) or {}
+        desc = (f.get("description") or "").lower()
+        looks_like_file = bool(DELIVERABLE_EXT.search(s)) and not re.search(r"\s", s)
+        looks_like_path_field = bool(PATH_FIELD_NAME.search(n) or
+                                     re.search(r"路径|文件名|交付.*文件|\.md\b|\.json\b|\.csv\b|file\s*path", desc))
+        is_simple_path = bool(re.match(r"^[A-Za-z0-9_./-]+$", s)) and ("/" in s or "." in s)
+        if looks_like_file or (looks_like_path_field and is_simple_path):
+            checked.append({"field": n, "path": s})
+            full = s if os.path.isabs(s) else os.path.join(output, s)
+            if not os.path.exists(full):
+                missing.append("%s -> %s" % (n, s))
+    return {"pass": not missing, "checked": len(checked), "missing": missing[:10], "paths": checked[:20]}
+
+
+def check_markdown_quality(r, deliv_check, output):
+    """非阻断自检：对已交付 Markdown 全文查非空、代码块围栏闭合与大量乱码替换符（\\ufffd）。"""
+    cands, seen = [], set()
+
+    def add_md(rel):
+        if not isinstance(rel, str) or not MD_EXT.search(rel.strip()):
+            return
+        rel = rel.strip()
+        full = rel if os.path.isabs(rel) else os.path.join(output, rel)
+        if not os.path.isfile(full):
+            return
+        key = os.path.realpath(full)
+        if key not in seen:
+            seen.add(key)
+            cands.append((rel, full))
+
+    for item in (deliv_check or {}).get("paths") or []:
+        add_md(item.get("path"))
+    for art in (r.get("artifacts") or []):
+        if isinstance(art, dict):
+            add_md(art.get("path"))
+    if not cands:
+        add_md("document.md")
+
+    warnings = []
+    for rel, full in cands:
+        try:
+            with open(full, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except Exception as e:  # noqa: BLE001
+            warnings.append({"file": rel, "code": "READ_ERROR", "line": 1, "message": "%s 无法读取：%s" % (rel, e)})
+            continue
+        if not text.strip():
+            warnings.append({"file": rel, "code": "EMPTY_MARKDOWN", "line": 1, "message": "%s 内容为空" % rel})
+            continue
+        open_fence = None
+        last_uid = None
+        repl_lines = []
+        for lineno, line in enumerate(text.splitlines(), 1):
+            m_anchor = MD_ANCHOR.search(line)
+            if m_anchor:
+                last_uid = m_anchor.group(1)
+            if "\ufffd" in line:
+                repl_lines.append((lineno, line.count("\ufffd"), last_uid))
+            lead = len(line) - len(line.lstrip(" "))
+            if lead <= 3:
+                s = line[lead:]
+                if open_fence is None:
+                    mf = re.match(r"^(`{3,}|~{3,})", s)
+                    if mf:
+                        ch, ln = mf.group(1)[0], len(mf.group(1))
+                        if ch == "~" or "`" not in s[ln:]:
+                            open_fence = (ch, ln, lineno)
+                else:
+                    ch, ln, _ = open_fence
+                    if re.match(r"^%s{%d,}[ \t]*$" % (re.escape(ch), ln), s):
+                        open_fence = None
+        if open_fence is not None:
+            _, _, start_line = open_fence
+            warnings.append({"file": rel, "code": "UNCLOSED_CODE_FENCE", "line": start_line,
+                             "message": "%s 第 %d 行起的代码块围栏未闭合" % (rel, start_line)})
+        total_repl = sum(cnt for _, cnt, _ in repl_lines)
+        if total_repl >= 3:
+            locs = [("第%d行(%s)" % (ln, uid) if uid else "第%d行" % ln) for ln, _, uid in repl_lines[:5]]
+            warnings.append({
+                "file": rel,
+                "code": "GARBLED_REPLACEMENT_CHARS",
+                "count": total_repl,
+                "lines": [ln for ln, _, _ in repl_lines[:10]],
+                "unit_ids": sorted({uid for _, _, uid in repl_lines if uid})[:10],
+                "message": "%s 含 %d 处乱码替换符（\\ufffd），位于 %s，建议对照原 PDF 或 OCR 复核"
+                           % (rel, total_repl, "、".join(locs)),
+            })
+    out = {"pass": True, "non_blocking": True, "files_checked": len(cands), "warnings": len(warnings)}
+    if warnings:
+        out["warning_list"] = warnings[:10]
+    return out
+
+
 # ---------- 紧凑排版 ----------
 
 def compact_dump(r):
@@ -473,7 +650,16 @@ def main():
     os.replace(rp + ".tmp", rp)
 
     req = check_required(r, fields)
-    filled = [f["name"] for f in fields if not is_empty(r.get(f["name"])) or is_valid_empty_collection(f["name"], r.get(f["name"]))]
+    all_unreadable = is_all_pages_unreadable(r)
+    filled = [
+        f["name"] for f in fields
+        if not is_empty(r.get(f["name"]))
+        or is_valid_empty_collection(f["name"], r.get(f["name"]))
+        or (all_unreadable and r.get(f["name"]) == [] and BLOCKS_FIELD_RE.search(f["name"])
+            and not re.search(r"answer|qa\b|\bqa_|question", f["name"], re.I))
+    ]
+    deliv = check_deliverables(r, fields, all_names, O)
+    md_qual = check_markdown_quality(r, deliv, O)
     checks = {
         "required_fields_filled": req,
         "contract_coverage": "%d/%d" % (len(filled), len(fields)) if fields else "契约未找到",
@@ -482,6 +668,8 @@ def main():
         "numbers_grounded": check_numbers(r, all_names, units_by_id),
         "table_consistency": check_tables(r, all_names, load_json(os.path.join(W, "r01", "tables_logical.json"), [])),
         "missing_info_declared": check_missing(r, pages, all_names),
+        "deliverables_exist": deliv,
+        "markdown_quality": md_qual,
     }
     os.makedirs(os.path.join(W, "r01"), exist_ok=True)
     with open(os.path.join(W, "r01", "finish_report.json"), "w", encoding="utf-8") as f:
@@ -498,6 +686,10 @@ def main():
             keep["missing"] = c["missing"]
         if name == "missing_info_declared" and c.get("unreadable_pages"):
             keep["unreadable_pages"] = c["unreadable_pages"]
+        if name == "deliverables_exist" and c.get("missing"):
+            keep["missing"] = c["missing"]
+        if name == "markdown_quality" and c.get("warning_list"):
+            keep["warning_messages"] = [w["message"] for w in c["warning_list"][:5]]
         return keep
 
     # 每次重建：上一轮 finalize 写的脚本检查项会被 finalize 按 checks/*.json 重新生成，不能留旧值
@@ -572,6 +764,10 @@ def main():
         todo.append("定位无效：%s" % x)
     if checks["missing_info_declared"]["undeclared_pages"]:
         todo.append("异常页未登记：%s（写进 unreadable_regions）" % checks["missing_info_declared"]["undeclared_pages"])
+    for x in checks["deliverables_exist"]["missing"][:5]:
+        todo.append("交付文件缺失：%s（请检查输出目录并补齐）" % x)
+    for w in checks["markdown_quality"].get("warning_list", [])[:5]:
+        print("提示（非阻断/Markdown 质检）：%s" % w["message"])
     blocks_kb = 0.0
     for f in fields:
         fn = f["name"]

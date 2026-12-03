@@ -82,4 +82,4 @@
 
 ## verification（对象，`r01_finish.py` 写）
 
-七项：`required_fields_filled`、`contract_coverage`、`page_range_valid`、`quotes_verbatim`、`numbers_grounded`、`table_consistency`、`missing_info_declared`（含义见 SKILL.md 的 Validation），每项 `{pass, 计数}`；另有 finalize 按 `checks/*.json` 汇总的 `pdf_layout`、`pdf_tables`、`pdf_audit`、`verify_quotes`。明细在 `$CASE_WORK_DIR/r01/finish_report.json`。
+核心检查项：`required_fields_filled`、`contract_coverage`、`page_range_valid`、`quotes_verbatim`、`numbers_grounded`、`table_consistency`、`missing_info_declared`、`deliverables_exist`（交付路径实存检查），以及非阻断自检 `markdown_quality`（仅记录 warning，不降级），每项含 `pass` 与计数；另有 finalize 按 `checks/*.json` 汇总的 `pdf_layout`、`pdf_tables`、`pdf_audit`、`verify_quotes`。明细在 `$CASE_WORK_DIR/r01/finish_report.json`。
