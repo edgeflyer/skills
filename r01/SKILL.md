@@ -1,112 +1,81 @@
 ---
 name: literature-pdf-parsing
-description: 科研文献 PDF 解析。把真实论文 PDF（单栏、双栏、多栏、跨页表格、公式、扫描页）解析成按原版面顺序排列、逐字保真、结构化的结果：标题、作者单位、摘要、章节层级、段落、图表题注、表格（行列与单元格）、公式及编号、脚注、参考文献；每个区块都指回页码和坐标，读不出的部分如实标注。用于 PDF 转结构化文本、阅读顺序修复、表格抽取、公式与特殊字符保真、扫描件 OCR 等任务。
+description: 科研文献 PDF 解析与有据问答。先逐条读 output_contract 抠出必填字段和要回答的问题，再用一条命令把论文 PDF（单栏/双栏/多栏、跨页续表、公式、扫描页）解析成按原版面顺序、逐字保真的结构：正文区块、章节、表格（多层表头、续表合并、表注）、公式（编号与上下标）、图题注、脚注、参考文献、逐页清单；每个答案附页码和逐字引文，收尾脚本逐条回查引文、数字和表格单元格。用于 PDF 转结构化结果、阅读顺序修复、表格抽取、公式保真、扫描页标注、基于论文原文回答问题。
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 # 文献文档解析
 
-**原则**：正文文字一律取自提取器原文，**不改写、不润色、不补全**；模型只负责核对顺序、类型、层级和表格结构，以及按 task.md 组织输出。读不出的地方标注原因和位置，绝不猜。
+**第一件事：逐条读 `/input/case.json` 的 `output_contract`（没有就读 `/input/task.md` 的输出要求），写下每个必填字段的确切名称、期望类型、要交付的文件名，以及 task.md 里要回答的每个问题。** 之后每一步都只为填满并核验这些字段服务。task.md 指定的文件名、格式、页范围优先于本 Skill 的默认值；契约里的字段名一律照抄，不改名、不嵌套。
 
-## 运行约定（每一步都适用）
+原则：正文、引文一律取自提取器原文，不改写、不补全；答案只写材料里有的，每条附 `{page, unit_id, quote}`；读不出的地方写明页码、范围和原因，不靠猜。
 
-- **脚本目录**：下文的 `$S` 指 `/skills/weekly-skill/scripts`。shell 变量不会跨调用保留，所以每次执行命令都以 `S=/skills/weekly-skill/scripts; W=/app/work;` 开头。若该目录不存在，先运行 `ls -d /skills/*/scripts` 找到实际路径，后续命令都换成它。所有脚本都支持 `--help`。
-- **目录**：只读 `/input`；草稿和中间文件放 `$W`（`/app/work`）；交付物放 `/app/output`，其中必须有 `result.json`。
-- **事实来源**：只依据输入文件。材料里没有的数值、文献、元数据、软件状态一律不补，标成缺失或未报告。
-- **task.md 和契约优先**：task.md 指定的文件名、格式、范围、目标规范，以及 case.json 契约里的字段名，优先于本 Skill 的默认做法。**下文命令里 `--field xxx` 的 xxx 和交付文件名都只是默认值**：契约里有含义相同的字段（例如默认 `merge_decisions`、契约 `dedup_decisions`），就把命令里的字段名换成契约的；task.md 要求的文件名（例如 `article.md`、`translation.md`）就用它的。
-- **预算**：每个案例 64 次模型请求、900 秒、单次回复 16k token（含思考）。能合并的命令用 `&&` 合成一次调用；长内容分块写成文件，**不要在一次回复里输出整个 JSON 或整篇稿件**；不要整份读取大文件，用 `show_units.py`、`head`、`grep` 只取需要的部分。
-- **时间闸门**：随时 `python3 $S/common/clock.py` 查看阶段。≤150 秒必须把第一份真实结果写进 result.json；660 秒后不再扩大范围；780 秒后只修检查报出的 error；840 秒前必须运行 finalize。
-- **写结果**用 `python3 $S/common/result_tool.py`：
-  - `deliver 文件或目录 ... [--to 子目录] [--field 字段] --desc "说明"`：复制到 `/app/output`、登记为产物，并可同时把 JSON/JSONL 内容写进 result.json 的字段（**交付文件一律用它，不要手工 cp**）
-  - `set 字段 --file X.json`、`append 字段 --file X.jsonl`、`merge --file X.json`（字段名用契约里的原名）
-  - `note material_missing|not_reported|conflict|tool_failure|budget_incomplete|human_confirm|change "说明" --where "位置"`
-  - `status success|partial|unknown|refused --reason "原因"`
-- **状态含义**：success＝task.md 要求的全部完成、自检通过、没有影响主要结论的未决项；partial＝有缺项，或主要结果依赖暂定/估测/待人工确认的内容（reason 写清是哪些）；unknown＝材料不足以作出判断；refused＝要求越界或会导致编造（写明理由）。拿不准时用 partial。
-- **记录改动**：每做一处实质修改、合并、暂定映射、删除，都用 `note change` 记一条（做了什么、为什么、在哪里），不要只在最后写一句总结。
-- **证据格式**（所有引用原文的地方统一用这 5 个键）：`{"source_id": "S1", "unit_id": "S1-p3-b12", "page": 3, "paragraph_id": null, "quote": "原文逐字短引"}`。PDF 来源填 unit_id 和 page；JSON/XML 来源填 paragraph_id，page 写 null（不编页码）。quote 必须从 `units.jsonl` 里**原样复制**（≤300 字符，不跨段、不带行号前缀）。只来自 .bib/.ris 等书目文件、不在 units.jsonl 里的文字，写进 `basis` 文字说明，**不要放进 quote**。
-- **看原文**：`python3 $S/common/show_units.py --section 方法` / `--page 3` / `--grep 关键词` / `--from-order 40 --to-order 80`，每行是 `unit_id | 页码 | 类型 | 段落ID | 原文`，可直接复制定位和引文。
+## 状态含义（两个状态分开记）
 
-## 第 0 步：盘点（第 1–2 次请求）
+- `status`（契约任务是否完成，由 `r01_finish.py` 判定）：必填契约字段都已有效填满、读不出的页已在 `unreadable_regions` 写明原因 → **success**。扫描页、无文字层、原文未报告、图片型表格都是材料缺陷，记进 `uncertainty`，**仍是 success**。`partial` 只用于必填字段缺失、关键工具崩溃且没恢复、预算耗尽主体没做完；`unknown`：材料不足以判断；`refused`：要求越界或会导致编造。
+- `parse_status`（解析本身，`r01_prepare.py` 写）：`ok` / `partial`（有无文字层、低覆盖率页）/ `failed`（一页文字也没取到），附各类页码。
 
-```bash
-S=/skills/weekly-skill/scripts; W=/app/work; python3 $S/common/probe.py && cat /input/task.md
-```
-probe 打印输入文件、output_contract 字段和可用工具，并写好 result.json 骨架。读完 task.md 后列出：要交付哪些东西、**契约字段的准确名称**、目标格式、范围、明确的限制。然后（除非本题流程另有说明）建原文索引：
-```bash
-S=/skills/weekly-skill/scripts; python3 $S/common/source_index.py
-```
-生成 `/app/work/units.jsonl`（带 unit_id、页码、章节的原文单元）。
+## Workflow
 
-**本题第 0 步只运行 probe.py，不运行 source_index.py**（版面解析会生成更准确的原文单元）。若 probe 显示 PDF `加密`：先试 `qpdf --decrypt in.pdf $W/dec.pdf`（无密码保护时可行）；仍打不开就 `status refused` 或 `partial`，写明原因后直接收尾。
+每条命令以 `S=/skills/weekly-skill/scripts; W=/app/work;` 开头（变量不跨调用；目录不对就 `ls -d /skills/*/scripts`）。
 
-## 本题流程
+1. **抠契约（第 1–2 次请求）**
+   ```bash
+   S=/skills/weekly-skill/scripts; python3 $S/common/probe.py && cat /input/task.md
+   ```
+   写出清单：字段名 | 类型 | 去向（结果字段 / 交付文件名）| 要回答的问题。PDF 加密时先 `qpdf --decrypt in.pdf /app/work/dec.pdf`，再把 dec.pdf 传给下一步。
+2. **一条命令完成机械步骤（150 秒内有第一版结果）**
+   ```bash
+   S=/skills/weekly-skill/scripts; python3 $S/r01_prepare.py
+   ```
+   版面解析 → 表格 → 逐页审计 → 渲染预览 → 交付 Markdown 全文（task.md 点名的文件名优先，如 `article.md`）、`blocks.jsonl`、`tables.json`、`tables/*.csv`、`page_inventory.json`、`structure.json`、`previews/`，并把能确定的契约字段直接写进 result.json（blocks、tables、equations、page_inventory、figures、sections、references 等按字段名对应）。stdout 给出每个契约字段的状态（已写 / 待写 / 空）、逐页文字层与覆盖率、异常页、续接、表格、公式和 task.md 里识别出的问题。多个 PDF 时 `r01_prepare.py <PDF>` 指定；只要部分页加 `--pages 3-5`。
+3. **优先填满全部契约必填字段**（逐个对照第 1 步清单）
+   - **问答类**（answers、qa、findings 等）：用 `show_units.py --grep 关键词` / `--page N` 找原文，每条写成 `{"id","question","answer","evidence":[{"page","unit_id","quote"}]}`；quote 从区块原文逐字复制（≤300 字符，不跨块），答案里的每个数字都要出现在 quote 里。表格类答案再加 `"table","row","column","value"`，四者要和 `tables.json` 一致，quote 引该行所在分段的表格块。原文没有就写 `"answer": "未报告"` 并 `note not_reported`，不推断。骨架在 `$W/r01/questions.json`，写好后 `python3 $S/common/result_tool.py set <契约字段> --file $W/answers.json`。契约要求答案放文件时，文件照写、字段写路径，同时 `set answers --file` 一份并在第 5 步加 `--keep answers`；收尾脚本会把各条证据镜像到根级 `evidence`。
+   - **结构类**（已自动写入）：抽查而不是重写。续接接缝逐条读（stdout 的“续接”行）；表格看列名层级、数据行数、表注、分段页码；公式的 `expression` 取 `text_markup`（`n^{−1}`、`p_{a,t}`），编号单列；标题、作者单位、摘要、关键词在 `structure.json`。契约字段名和自动结构不一致时，用 `result_tool.py set <契约字段> --file $W/r01/<对应 json>` 写到契约原名下。
+   - **字符串路径字段**：写交付文件的相对路径（prepare 已按契约写好 Markdown 路径）。
+4. **只对异常做定向修补**（详细规则见 `references/rules.md`）
+   - `unreadable_regions` 里的页：有 tesseract 时 `python3 $S/pdf_layout.py PDF --pages N --ocr force --out-dir $W/ocr`；没有就保留登记，按预览能确认的标签可写进对应字段并注明“目读预览”，看不清的不写。`possible_refs` 列出正文提到但没有题注的图版（如 Plate S1），在页清单里把该页指回引用处。
+   - 低覆盖率页：`pdftotext -layout -f N -l N PDF - | head -80` 对照补录。串栏、误连、题注误判：改对应块并 `result_tool.py note change "…" --where 块ID`。
+5. **收尾（780 秒前开始，840 秒前结束）**
+   ```bash
+   S=/skills/weekly-skill/scripts; python3 $S/r01_finish.py
+   ```
+   核对引文 → 写 7 项 `verification` → 判定 `status` → finalize（审计信息进 `audit.json`）→ 紧凑排版 result.json。按“需要修复”清单改完再跑一次。确实没做完时用 `--status partial --reason "缺了什么"`。最后用两三句话说明交付了什么、哪些页/项需要人工确认。
 
-下文 `PDF` 是 /input 下的论文 PDF 路径。task.md 只要求部分页或某类元素时，在命令里加 `--pages 3-5`。
+## Validation（`r01_finish.py` 自动检查，结果在 result.json 的 `verification`）
 
-### 1. 版面解析并交付第一版（150 秒内）
-```bash
-S=/skills/weekly-skill/scripts; W=/app/work; python3 $S/pdf_layout.py PDF --out-dir $W/r01 --ocr auto --report $W/checks/pdf_layout.json && \
-python3 $S/pdf_tables.py PDF --out-dir $W/r01 --report $W/checks/pdf_tables.json && \
-python3 $S/pdf_audit.py --pdf PDF --blocks $W/r01/blocks.jsonl --tables $W/r01/tables.json --report $W/checks/pdf_audit.json && \
-cp $W/r01/blocks.jsonl $W/units.jsonl && python3 $S/render_pages.py PDF --pages 1-3 --dpi 90 --out-dir $W/r01/previews && \
-python3 $S/common/result_tool.py deliver $W/r01/document.md --desc "按阅读顺序的结构化全文（带区块锚点）" && python3 $S/common/result_tool.py deliver $W/r01/tables.json --desc "表格结构（行列、表头层数、续表合并）" && \
-python3 $S/common/result_tool.py deliver $W/r01/pages.json --desc "逐页信息（栏数、文字层、乱码率、解析后端）" && python3 $S/common/result_tool.py deliver $W/r01/previews --desc "页面渲染预览" && \
-python3 $S/common/result_tool.py deliver $W/r01/tables --desc "每张表的 CSV" && python3 $S/common/result_tool.py deliver $W/r01/blocks.jsonl --field blocks --desc "全部区块（页码、坐标、类型、阅读序号、章节、原文）"
-```
-- task.md 指定了全文文件名（如 `article.md`）时，交付前 `cp $W/r01/document.md $W/r01/<指定名>` 再 deliver 那个文件。
-- 产物：`document.md`（带区块锚点 `<!-- S1-p3-b12 -->` 的结构化全文）、`blocks.jsonl`、`pages.json`（每页栏数、文字层、乱码率、是否 OCR、后端）、`tables.json` + `tables/*.csv`、`previews/`。
-- 契约字段名不同（如 `content`、`sections`）时，用 `result_tool.py set <契约字段> --file ...` 写到契约字段名下。
+1. `required_fields_filled`：契约必填字段都有值，问答条目的 `answer` 不为空（“未报告”算已答）。
+2. `contract_coverage`：已填契约字段数 / 契约字段总数。
+3. `page_range_valid`：所有 `page` 在 1..总页数内，所有 `unit_id` 都存在。
+4. `quotes_verbatim`：每条 quote 能逐字回到所指区块（表格行可省略 `|`）；定位不准时给出正确区块。
+5. `numbers_grounded`：答案里的每个数字都能在它自己的 quote 里找到。
+6. `table_consistency`：逻辑表每行列数一致，`n_rows`、分段行号与数据行一致；`{table,row,column,value}` 与单元格一致。
+7. `missing_info_declared`：无文字层、低覆盖率页都在 `unreadable_regions`/`uncertainty` 登记；答“未报告”时 `uncertainty` 有记录。
 
-### 2. 质量核对（逐页看问题，不逐字重写）
-先看 pdf_audit 的 stdout 和 `pages.json`，按问题逐项处理：
-- `LOW_COVERAGE`（某页提取覆盖率 <90%）：`pdftotext -layout -f N -l N PDF - | head -80` 对照，找漏掉的内容（旋转文字、文本框、页边注）；在 `coverage_gaps` 字段记录页码、位置和漏掉的原文（这是对照来源，不作为 quote 证据）。
-- 跨页/跨栏续接：pdf_layout 已自动互链（前块没有句末标点、后块以小写西文或汉字接着写且首行不缩进，中间只隔页眉页脚、脚注或图表），前块写 `continues_in`、后块写 `continued_from`，document.md 已合并成一段并保留两个锚点；stdout 的"续接"行和 `checks/pdf_layout.json` 的 `continuations` 列出每处接缝。逐条读接缝是否通顺；漏连（如后块以大写专有名词开头）或误连（如不缩进排版里前段恰好没写句号、下一段以小写开头）时，改 blocks 这两个字段和 document.md，并 `note change`。
-- 行尾连字符：脚本已按本文档用词判断——别处写过 `multi-scale` 就保留连字符，`low-`/`cross-`/`state-of-` 这类复合词保留，`inter-`/`polation` 这类排版断字合并，连字符前是数字（`5-fold`）或后面是大写、数字（`COVID-19`）保留。抽查时在 document.md 里搜可疑的连写词（如 `lowfrequency`、`multistep`），对照 `pdftotext -f N -l N PDF -` 的原行；与原文不符时改 `text` 并 `note change`。
-- 阅读顺序：用 `show_units.py --page N --no-text` 看块序，再抽查相邻块是否连贯（左栏末尾应接右栏开头，跨页段落应接下一页）。发现串栏时，在 `order_corrections` 字段写"第 N 页块 X 应在块 Y 之后，依据：坐标"，并在 document.md 中调整对应段落的位置。
-- 表格：核对 n_rows×n_cols、表头、合并单元格、续表（`continued_from`）；单元格错位时依据坐标（`pdftotext -bbox-layout -f N -l N`）修正 tables.json 并写 change_log。表格是图片时标 `image_table`，不编造单元格。
-- 公式：块的 `text_markup` 已按字号和基线把上下标写成 `η_{t}`、`p_{a,t}`、`n^{−1}`（`text` 仍是提取器原文，上下标在里面被压平成 `ηt`、`n−1`）。`equations` 的表达式以 `text_markup` 为准，不要把 `n^{−1}` 读成 n−1；PyMuPDF 按字号和基线判断，pdftotext 后端按词框高度和底边判断，两者结果一致；没有 `text_markup` 的公式块（OCR 页，或公式里确实没有上下标）对照 `pdftotext -bbox-layout -f N -l N` 的词框高度核对。保留希腊字母、运算符和公式编号；无法可靠还原的写进 `unreadable_regions`。
-- 题注和图内文字：只有编号后接标点、大写词或括号的才是题注（`Figure 1. …`、`Fig. 2 Water …`、`Table 1 (continued)`、`图 2. …`）；“Figure 1 shows …”“Table 2 lists …”“图1 展示了…”“表1 列出了…”这种正文句是 `paragraph`，留在正文里。图题注旁（题注在图下方时看上方，在图上方时看下方）的坐标轴刻度、图例、图内标签标成 `figure_text`（带 `figure_caption` 指向题注；“Note:”“Keywords:”“注：”开头的行和离题注很远的块不算），document.md 里合成题注前的一行“图内文字”引用，不混进正文。用 `show_units.py --kind caption,figure_text` 抽查；把正文误标成图内文字或漏标的，改 `kind` 并 `note change`。
-- 有表格、公式的页面补渲染预览：`python3 $S/render_pages.py PDF --pages 5,7 --dpi 90 --out-dir $W/r01/previews` 后重新 deliver previews。能查看图片时可对照预览，不能时以坐标和 pdftotext 为准，不要声称"已看图确认"。
+另外：result.json 不超过 40 KB（数组每项一行；契约没点名的大结构在交付文件里），根级有 `case_id`、全部契约字段、`status`、`verification`、`audit_file`。
 
-### 3. 扫描页和异常
-- 脚注（`kind: footnote`）排在本页正文之后；带 † 等标记的作者脚注，在结果里写明它对应的署名位置。
-- `has_text_layer: false` 的页：有 tesseract 时已自动 OCR（块带 `ocr: true` 和置信度），置信度 <60 的块写 human_confirm。没有 OCR 工具 → 该页进 `unreadable_regions`（原因 `no_text_layer_and_no_ocr`），status=partial。
-- 乱码字体（`garbled_ratio` 高）、页码错乱（印刷页码与文件页序不同）、损坏文件：分别写清现象、影响范围和处理方式（`note tool_failure` 或 `note material_missing`）。
+## Failure Modes
 
-### 4. result.json
-契约没有规定时，建议字段：
-- `document_meta`：页数、各页栏数、是否扫描、是否加密、使用的解析后端（取自 pages.json）
-- `structure`：标题、作者与单位、摘要、章节树（层级、编号、起止区块和页码）——用 `show_units.py --kind title,heading` 获取后整理
-- `blocks`：按阅读顺序的区块列表（已在第 1 步写入）
-- `tables`、`figures`（题注、页码、位置，以及 `figure_caption` 指向它的图内文字块 unit_id）、`equations`（编号、原文 `text`、带上下标的 `text_markup`、unit_id、页码和 bbox）、`footnotes`、`references`
-- `unreadable_regions`、`coverage`（每页覆盖率，取自 pdf_audit 报告）、`order_corrections`、`coverage_gaps`
-
-## 异常处置
-| 情况 | 处理 |
+| 症状 | 处置 |
 |---|---|
-| 加密 PDF | 试 qpdf 解密；不行则 refused/partial，说明原因 |
-| 无文字层扫描件 | OCR；无 OCR 工具则标 unreadable，partial |
-| 图片型表格 | 标 image_table，给出页码和位置，不编造单元格 |
-| 乱码字体 | 保留原样并标 garbled，必要时 OCR 该页对照 |
-| 页码错乱 | 同时记录文件页序和印刷页码 |
+| prepare 打印“工具失败”某一步 | 已自动降级（无 PyMuPDF 走 pdftotext，表格走词框）；读首条错误，其余步骤照常，`note tool_failure` |
+| 契约字段显示“待写” | 第 3 步手写；问答类按格式附证据；不要因为它改 partial，写完再收尾 |
+| 第 N 页无文字层、无 OCR | 已进 `unreadable_regions` 和 `uncertainty`，status 仍按契约判定为 success |
+| 续接接缝不通顺 / 漏连 | 改两块的 `continued_from`/`continues_in` 和 Markdown，`note change` |
+| 表格列错位、续表没合并 | 依据 `pdftotext -bbox-layout -f N -l N` 的词框改 `tables`，保留 `segments` 页码 |
+| 公式上下标丢失 | 用 `text_markup`；没有时对照词框高度，无法还原写进 uncertainty |
+| finish 报 QUOTE_NOT_FOUND / 数字不在 quote 里 | 换成 stdout 给出的原文句子，或改答案；不要删掉证据来“通过” |
+| result.json 超过 40 KB | 精简问答条目的 quote；契约没点名的结构留在交付文件 |
+| 时间到 780 秒还没收尾 | 停止扩展，立即运行 `r01_finish.py` |
 
-## 常见失分（务必避免）
-- 把双栏按行拼接（左右栏串句）；页眉页脚、行号混进正文。
-- 用模型"重写"全文导致措辞、数字、符号与原文不一致。
-- 表格行列错位、合并单元格丢失、续表被拆成两张无关的表。
-- 读不出的地方用常识补齐；给不出页码和区块位置。
+## Budget
 
-## 收尾（最后 3 次请求，780–840 秒之间开始）
+每个案例 64 次请求、900 秒、单次回复 16k token。第 1、2 步共 3–4 次请求；问答每题 1–2 次查找；长内容先写文件再 `set`，不在一次回复里输出整个 JSON；看原文用 `python3 $S/common/show_units.py --page N | --grep 正则 | --kind caption,table`，不要 cat 整个 blocks.jsonl。`python3 $S/common/clock.py` 看阶段：660 秒后不扩大范围，780 秒后只修 error 并收尾。
 
-1. 核对引文（交付物里含 quote 的 JSON/JSONL 也一并核对）：
-```bash
-S=/skills/weekly-skill/scripts; python3 $S/common/verify_quotes.py --json /app/output/*.json*
-```
-   `QUOTE_NOT_FOUND` 要么改成原文里真实存在的句子（stdout 给出了最接近的原文），要么删掉该证据并把结论降级；`WRONG_LOCATOR` 改正 unit_id/页码。
-2. 封存：
-```bash
-S=/skills/weekly-skill/scripts; python3 $S/common/finalize.py
-```
-   finalize 会补齐缺失的契约字段、汇总所有检查结果到 `self_check`、登记产物、补渲染预览、写入来源哈希和用时。
-3. 最后用两三句话说明：交付了什么、哪些没完成、哪些需要人工确认。
+## 参考
+
+- `references/rules.md`：多栏、续接、表格、公式、题注、扫描页、证据锚点的硬规则。
+- `references/schema.md`：自动字段（blocks、tables、equations、page_inventory、unreadable_regions、parse_status、verification）的字段字典。
+- `references/evidence.md`：本地案例和测试的实际运行记录（失败模式与修复对照）。
+- `references/rubric.md`：按题面评分点自查的清单。

@@ -3,18 +3,25 @@
 
 用法：
   python3 finalize.py [--output /app/output] [--work /app/work] [--no-previews] [--no-verify]
+                      [--keep 字段1,字段2]
 
 做的事：
 1. result.json 不是合法 JSON → 备份为 .broken，用骨架重建，status 记 partial。
+   上一次封存已写过 audit.json 时，先把它合并回来（可重复运行，不丢改动记录和产物说明）。
 2. 补 case_id；逐个检查 output_contract 字段：缺失的补 null 并记入 uncertainty；必填字段为 null 且
-   status=success → 降为 partial（原因写进 status_reason）。
+   status=success → 降为 partial（原因写进 status_reason）。材料本身的缺口（uncertainty 非空）不降级。
 3. 若还没核对过引文且存在 units.jsonl，调用同目录的 verify_quotes.py。
-4. 把 $WORK/checks/*.json 里各检查脚本的结果汇总进 self_check（ok、计数、前 5 条问题）。
+4. 把 $WORK/checks/*.json 里各检查脚本的结果汇总进 self_check（ok、计数、前 5 条问题），
+   并提炼成紧凑的 verification（每项通过与否和错误/警告数）。
 5. 扫描 /app/output 下的文件，登记进 artifacts（保留已有的说明），检查登记了但不存在的文件；
    可编辑的 Office/SVG/DOT 产物没有 PDF/PNG 预览时，尝试用 soffice / rsvg-convert / dot 渲染。
 6. provenance：输入文件哈希、Skill 名称与版本、工具版本、开始与封存时间、用时。
-7. 契约禁止额外字段时，把附加字段移到 audit.json。
-stdout：最终状态、缺失字段、检查汇总、产物数量。
+7. 拆分：result.json 只留 case_id、契约字段、status、status_reason、uncertainty（去掉空子项）、
+   evidence（非空时）、verification、audit_file 和 --keep 点名的字段；provenance、self_check、
+   change_log、artifacts、human_confirm 及其他附加字段写进同目录 audit.json。
+   契约点名的字段一律留在 result.json。契约禁止额外字段时，result.json 只留契约字段和 case_id。
+8. 字段序列化后超过 30 KB 时打印提示。
+stdout：最终状态、缺失字段、检查汇总、产物数量、result.json 大小。
 """
 import argparse
 import datetime
@@ -31,6 +38,13 @@ import time
 STD = ["status", "status_reason", "evidence", "uncertainty", "change_log", "human_confirm", "artifacts",
        "self_check", "provenance"]
 STATUS = ("success", "partial", "unknown", "refused")
+# 默认移到 audit.json 的审计字段（契约点名的除外）
+AUDIT_FIELDS = ("provenance", "self_check", "change_log", "artifacts", "human_confirm")
+# result.json 根级始终保留的字段（契约允许额外字段时）
+ROOT_KEEP = ("case_id", "status", "status_reason", "uncertainty", "evidence", "verification", "verification_summary",
+             "audit_file")
+BIG_FIELD_BYTES = 30 * 1024
+VERIFICATION_MAX_BYTES = 1024
 EDITABLE_NEED_PREVIEW = (".docx", ".pptx", ".xlsx", ".odt", ".odp", ".ods", ".doc", ".ppt", ".xls", ".svg", ".dot",
                          ".gv", ".drawio")
 
@@ -75,6 +89,61 @@ def skill_meta():
     return {"skill_name": None, "skill_version": None, "skill_dir": None}
 
 
+def is_empty(v):
+    return v is None or v == "" or v == [] or v == {}
+
+
+def merge_audit_back(r, audit):
+    """把上一次封存写进 audit.json 的字段合并回 result（result 里后写的内容优先，列表按顺序去重拼接）。"""
+    if not isinstance(audit, dict):
+        return r
+    for k, v in audit.items():
+        if k == "case_id":
+            continue
+        if k not in r or r[k] is None:
+            r[k] = v
+        elif isinstance(v, list) and isinstance(r[k], list):
+            seen, merged = set(), []
+            for x in v + r[k]:
+                key = json.dumps(x, ensure_ascii=False, sort_keys=True)
+                if key not in seen:
+                    seen.add(key)
+                    merged.append(x)
+            r[k] = merged
+        elif isinstance(v, dict) and isinstance(r[k], dict):
+            d = dict(v)
+            d.update(r[k])
+            r[k] = d
+    return r
+
+
+def compact_uncertainty(unc):
+    """去掉 uncertainty 里的空子项（空数组、空对象、null、空串）。"""
+    if not isinstance(unc, dict):
+        return unc
+    return {k: v for k, v in unc.items() if not is_empty(v)}
+
+
+def build_verification(r, sc, contract, req_null):
+    """从契约覆盖和 checks/*.json 提炼紧凑的 verification：每项一个通过标志和关键计数。"""
+    v = {}
+    fields = contract.get("fields", [])
+    if fields:
+        filled = [f["name"] for f in fields if not is_empty(r.get(f["name"]))]
+        v["required_fields_filled"] = not req_null
+        v["contract_coverage"] = "%d/%d" % (len(filled), len(fields))
+    for name, s in sc.items():
+        item = {"pass": bool(s.get("ok"))}
+        if s.get("errors"):
+            item["errors"] = s["errors"]
+        if s.get("warnings"):
+            item["warnings"] = s["warnings"]
+        v[name] = item
+    if len(json.dumps(v, ensure_ascii=False)) > VERIFICATION_MAX_BYTES:
+        v = {k: (x["pass"] if isinstance(x, dict) and "pass" in x else x) for k, x in v.items()}
+    return v
+
+
 def render_preview(path, outdir):
     ext = os.path.splitext(path)[1].lower()
     base = os.path.splitext(os.path.basename(path))[0]
@@ -106,11 +175,14 @@ def main():
     ap.add_argument("--work", default=env_dir("CASE_WORK_DIR", "/app/work"))
     ap.add_argument("--no-previews", action="store_true")
     ap.add_argument("--no-verify", action="store_true")
+    ap.add_argument("--keep", default="", help="逗号分隔：额外留在 result.json 根级的字段（例如 parse_status）")
     a = ap.parse_args()
     os.makedirs(a.output, exist_ok=True)
     rp = os.path.join(a.output, "result.json")
+    ap_path = os.path.join(a.output, "audit.json")
     probe = load_json(os.path.join(a.work, "probe.json")) or {}
     contract = probe.get("contract") or {"fields": [], "allows_extra": True}
+    keep_extra = {x.strip() for x in a.keep.split(",") if x.strip()}
     warnings = []
 
     r = load_json(rp) if os.path.isfile(rp) else None
@@ -121,6 +193,10 @@ def main():
         r = {"status": "partial", "status_reason": "result.json 丢失或损坏，由 finalize 重建"}
         r.setdefault("uncertainty", {}).setdefault("tool_failures", []).append(
             {"note": "结果文件丢失或损坏，已重建；之前写入的内容可能不完整"})
+    # 再次封存：把上次移到 audit.json 的审计字段合并回来，避免丢改动记录、产物说明和人工确认项
+    if os.path.isfile(ap_path):
+        r = merge_audit_back(r, load_json(ap_path))
+    r.pop("audit_file", None)
 
     # case_id
     cid = probe.get("case_id")
@@ -260,17 +336,43 @@ def main():
             r["change_log"].append({"note": "finalize：" + "；".join(warnings[:8])})
 
     # 契约之外、内容为空的标准字段不保留（空数组会被误读为"没有做"）
-    contract_names = {f["name"] for f in contract.get("fields", [])}
+    contract_fields = {f["name"]: f for f in contract.get("fields", [])}
+    contract_names = set(contract_fields)
     for k in ("evidence", "change_log"):
         if k not in contract_names and r.get(k) in ([], {}, None, ""):
             r.pop(k, None)
+    r["uncertainty"] = compact_uncertainty(r.get("uncertainty"))
 
-    # extras → audit.json if contract forbids
+    # verification：已有的（各题收尾脚本写的）优先，finalize 只补缺的项。
+    # 契约点名了 verification，或本题自己用 verification 存别的内容（如列表）时，原字段不动，摘要写进 verification_summary。
+    ver = build_verification(r, sc, contract, req_null)
+    if "verification" in contract_names or ("verification" in r and not isinstance(r["verification"], dict)):
+        old = r.get("verification_summary")
+        if isinstance(old, dict):
+            ver.update(old)
+        r["verification_summary"] = ver
+    else:
+        if isinstance(r.get("verification"), dict):
+            ver.update(r["verification"])
+        r["verification"] = ver
+
+    # 拆分 result.json / audit.json
     if not contract.get("allows_extra", True):
-        names = {f["name"] for f in contract.get("fields", [])} | {"case_id"}
-        audit = {k: v for k, v in r.items() if k not in names}
-        r = {k: v for k, v in r.items() if k in names}
-        atomic(os.path.join(a.output, "audit.json"), audit)
+        keep = contract_names | {"case_id"}
+    elif contract_names:
+        keep = contract_names | set(ROOT_KEEP) | keep_extra
+    else:
+        # 没读到契约时不敢判断哪些是主结果，只移走标准审计字段
+        keep = {k for k in r if k not in AUDIT_FIELDS} | keep_extra
+    audit = {k: v for k, v in r.items() if k not in keep}
+    if audit:
+        audit = dict({"case_id": r.get("case_id")}, **audit)
+        atomic(ap_path, audit)
+        r = {k: v for k, v in r.items() if k in keep}
+        if contract.get("allows_extra", True) or "audit_file" in contract_names:
+            r["audit_file"] = "audit.json"
+    elif os.path.isfile(ap_path):
+        os.remove(ap_path)
 
     atomic(rp, r)
 
@@ -285,6 +387,20 @@ def main():
         print("检查 %-16s %s  %s" % (name, "通过" if s["ok"] else "有错误 %d 条" % s["errors"],
                                     json.dumps(s["counts"], ensure_ascii=False)[:120]))
     print("产物 %d 个；用时 %s 秒" % (len(arts), prov.get("elapsed_seconds")))
+    size_kb = os.path.getsize(rp) / 1024
+    print("result.json %.1f KB%s" % (size_kb, "；审计字段（%s）在 audit.json" % ", ".join(k for k in audit if k != "case_id")
+                                      if audit else ""))
+    for k, v in r.items():
+        n = len(json.dumps(v, ensure_ascii=False).encode("utf-8"))
+        if n <= BIG_FIELD_BYTES:
+            continue
+        t = (contract_fields.get(k) or {}).get("type")
+        if k in contract_names and t in ("array", "object"):
+            print("提示：契约字段 %s 有 %.0f KB。契约要求它是 %s，已内联保留；"
+                  "可精简每一项（去掉重复复制的大段原文或子结构，只留定位和短引文）" % (k, n / 1024, t))
+        else:
+            print("提示：字段 %s 有 %.0f KB，建议把全文放到交付文件里，"
+                  "这里改写文件引用（result_tool.py deliver ... --field %s --ref-only）" % (k, n / 1024, k))
     for w in warnings[:8]:
         print("注意：" + w)
 

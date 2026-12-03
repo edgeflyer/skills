@@ -1,5 +1,33 @@
 # 更新记录
 
+## 0.4（2026-12-03）
+
+这一版不改解析算法（`pdf_layout.py`、`pdf_tables.py`、`pdf_audit.py`、`render_pages.py` 未动），改的是流程、结果的组织方式和状态判定。
+
+### 1. 先读契约，再一条命令完成机械步骤（新增 `scripts/r01_prepare.py`）
+- **改了什么**：`r01_prepare.py` 一条命令跑完 probe → 版面解析 → 表格 → 逐页审计 → 渲染预览，并把结果组装成契约要的结构：精简区块、续表合并后的逻辑表（两层表头展开成列名、列分组、表注、每段页码和数据行号）、带编号和上下标的公式、图题注与图内文字、逐页清单（印刷页码、栏数、文字层、覆盖率、页眉页脚、本页涉及的节）、章节结构、不可读区域。按契约字段名和说明自动写进 result.json（数组内联，字符串写交付文件路径），对应不上的字段在 stdout 标“待写”；task.md 里的问题生成作答骨架。
+- **为什么**：旧流程第 1 步是一长串 9 条命令，表格、公式、逐页清单都要模型自己整理；本地仿真里模型把大部分请求花在手工组装 `page_inventory`、`equations`、`structure` 上。题面要求“回答问题，也给出依据”，旧 SKILL.md 没有把“先抠出契约必填字段和问题、逐条作答并附页码与原文”放在第一位。
+- **对使用者的影响**：第 2 次请求就能得到填好大部分契约字段的结果，模型的请求用在核对和作答上。
+
+### 2. 收尾逐条回查（新增 `scripts/r01_finish.py`）
+- **改了什么**：收尾时做 7 项检查并写进 `verification`：必填字段（含问答条目的答案）、契约覆盖、页码和 unit_id 有效、引文逐字（表格行引文可省略单元格分隔符；定位不准时指出正确区块）、答案里的数字都在自己的 quote 里、表格行列一致且 `{table,row,column,value}` 与单元格一致、异常页和“未报告”已登记。然后判定 status、调用 finalize、把 result.json 改成数组每项一行的紧凑排版；问答证据镜像到根级 `evidence`。
+- **为什么**：答案的数字、表格单元格和页码以前只靠模型自觉；本地对照里改错一个数字、引错续表分段，旧流程都发现不了。
+
+### 3. status 与 parse_status 分开
+- **改了什么**：`status` 只看契约任务：必填字段都有效填满、不可读页已在 `unreadable_regions` 写明原因 → success。`parse_status`（ok / partial / failed）如实记录无文字层、低覆盖率、OCR 页。`partial` 只用于必填字段缺失、关键工具崩溃、预算耗尽。
+- **为什么**：旧规则“无 OCR 工具 → status=partial”让只有一页扫描附图的论文整篇记为部分完成，本地仿真两次都因此是 partial，其余字段其实都已完成。
+- **对使用者的影响**：状态能区分“任务没做完”和“材料本身有读不出的页”，后者在 `unreadable_regions` 里有页码、原因、预览和接手方式。
+
+### 4. result.json 瘦身
+- **改了什么**：`blocks` 每块只留 `unit_id`、`kind`、`page`、取整的 `bbox`、`section`、`text` 和必要的续接、上下标、题注键，去掉每块重复的源文件绝对路径、`source_id`、`loc`、`order`；页眉页脚不进 `blocks`（在 `page_inventory` 的 `headers`/`footers` 和交付的 `blocks.jsonl` 里）；审计信息拆到 `audit.json`；紧凑排版。
+- **为什么**：本地仿真的 result.json 有 110 KB 左右，`blocks` 一项就 47 KB，另有十几个附加字段，评审和下游程序难读。
+- **对使用者的影响**：本地 5 页案例的 result.json 约 30 KB，契约字段和状态一眼可见；完整原始记录仍在 `blocks.jsonl`。
+
+### 5. 文档
+- `SKILL.md` 重写：第一句就是逐条读 `output_contract`；`## Workflow` 五步、`## Validation` 七项、`## Failure Modes` 症状→处置表、`## Budget`。不再整段引入通用模板，避免和本题流程冲突。
+- 新增 `references/rules.md`（硬规则）、`references/schema.md`（字段字典）、`references/evidence.md`（本地实际运行记录）；`README.md`、`references/rubric.md` 与实际文件和字段位置一致。
+- 新增测试 `tests/test_r01_prepare.py`：本地案例在两种后端下跑 prepare → finish（契约字段、逻辑表、公式、逐页清单、不可读页、status、大小、拆分、可重复运行），问答型契约的空答案、错引文、错数字、错单元格、正确答案，以及列名展开、问题识别、字段对应、紧凑排版等函数。
+
 ## 0.3（2026-12-02）
 
 这一版改两类问题：图表周围文字的归类（第 1、2 项），以及拼接文字时的两处误判（第 3、4 项）。`blocks.jsonl` 原有字段不变，只改错判的 `kind`、行尾连字符处的拼接和误连的续接，并新增 `figure_caption` 字段。

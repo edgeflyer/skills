@@ -14,9 +14,13 @@ FIELD 支持点号路径（如 self_check.quotes、paper_card.data）。
       KIND: material_missing | not_reported | conflict | tool_failure | budget_incomplete | human_confirm | change
   result_tool.py artifact PATH --desc "说明"          登记一个产物文件（路径相对 /app/output）
   result_tool.py evidence --json '{"source_id":..,"unit_id":..,"quote":..}'   追加一条顶层证据
-  result_tool.py deliver SRC [SRC ...] [--to 子目录] [--field FIELD] [--desc "说明"]
+  result_tool.py deliver SRC [SRC ...] [--to 子目录] [--field FIELD] [--desc "说明"] [--ref-only | --inline]
       把工作文件复制到 /app/output（目录整体复制），登记为产物；给了 --field 且 SRC 是 JSON/JSONL 时，
-      同时把内容写进 result.json 的该字段（只取第一个 SRC）。
+      同时把内容写进 result.json 的该字段（只取第一个 SRC）：
+      - 契约要求该字段是 array/object：内联写入（--ref-only 也不改，避免类型不符）；
+      - 契约要求该字段是 string：写交付文件的相对路径；
+      - 其他情况：源文件不超过 25 KB 时内联，超过时写 {"file": 相对路径, "count": 条数}；
+        --ref-only 总写引用，--inline 总是内联。
 """
 import argparse
 import json
@@ -29,8 +33,25 @@ UNC = {"material_missing": "material_missing", "not_reported": "not_reported", "
        "tool_failure": "tool_failures", "budget_incomplete": "budget_incomplete"}
 
 
+INLINE_MAX_BYTES = 25 * 1024
+
+
 def out_dir():
     return os.environ.get("CASE_OUTPUT_DIR") or "/app/output"
+
+
+def contract_type(field):
+    """从 probe.json 读契约里这个字段的类型；不在契约里返回 None，在契约里但没写类型返回 ""。"""
+    p = os.path.join(os.environ.get("CASE_WORK_DIR") or "/app/work", "probe.json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            fields = (json.load(f).get("contract") or {}).get("fields") or []
+    except Exception:
+        return None
+    for x in fields:
+        if isinstance(x, dict) and x.get("name") == field.split(".")[0]:
+            return (x.get("type") or "") if "." not in field else ""
+    return None
 
 
 def load(path):
@@ -106,6 +127,9 @@ def main():
     ap.add_argument("arg2", nargs="*")
     ap.add_argument("--to", default="", help="deliver：放到 /app/output 下的子目录")
     ap.add_argument("--field", default=None, help="deliver：同时写入 result.json 的字段")
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--ref-only", action="store_true", help="deliver：字段里只写文件引用（契约要求数组/对象时仍内联）")
+    g.add_argument("--inline", action="store_true", help="deliver：无论大小都把内容内联进字段")
     ap.add_argument("--json")
     ap.add_argument("--file")
     ap.add_argument("--text")
@@ -217,13 +241,30 @@ def main():
             arts.append({"path": rel, "desc": a.desc})
             done.append(rel)
         r["artifacts"] = arts
+        how = ""
         if a.field and done:
             first = srcs[0]
+            rel_first = done[0]
             a.file, a.json, a.text = first, None, None
             parent, key = get_parent(r, a.field)
-            parent[key] = read_value(a)
+            ctype = contract_type(a.field)
+            big = os.path.isfile(first) and os.path.getsize(first) > INLINE_MAX_BYTES
+            if ctype == "string":
+                parent[key] = rel_first
+                how = "（契约要求字符串，写入路径）"
+            elif ctype in ("array", "object") or a.inline or (not a.ref_only and not big):
+                parent[key] = read_value(a)
+                if ctype in ("array", "object") and big:
+                    how = "（契约要求 %s，已内联 %.0f KB；可精简每项内容）" % (ctype, os.path.getsize(first) / 1024)
+            else:
+                v = read_value(a) if os.path.isfile(first) else None
+                ref = {"file": rel_first}
+                if isinstance(v, (list, dict)):
+                    ref["count"] = len(v)
+                parent[key] = ref
+                how = "（写入文件引用，全文见 %s）" % rel_first
         save(path, r)
-        print("已交付：%s%s" % (", ".join(done), "；并写入字段 %s" % a.field if a.field and done else ""))
+        print("已交付：%s%s%s" % (", ".join(done), "；并写入字段 %s" % a.field if a.field and done else "", how))
     elif a.cmd == "evidence":
         v = read_value(a)
         r.setdefault("evidence", [])
