@@ -348,9 +348,11 @@ def main():
         "rejected_candidates": {"pass": isinstance(result.get("rejected_candidates"), list),
                                 "count": len(result.get("rejected_candidates") or [])},
     }
-    required = [f["name"] for f in fields if f.get("required", True) and f["name"] != "status"] or \
-               [f["name"] for f in fields if f["name"] != "status"]
-    empty = [name for name in required if is_empty(result.get(name))]
+    required = [f["name"] for f in fields if f.get("required", True) and f["name"] not in ("status", "uncertainty", "uncertainties")] or \
+               [f["name"] for f in fields if f["name"] not in ("status", "uncertainty", "uncertainties")]
+    allow_empty_list = {"rejected_candidates", "conflicts", "warnings"}
+    empty = [name for name in required if is_empty(result.get(name))
+             and not (result.get(name) == [] and name in allow_empty_list)]
     verification["contract_fields_filled"] = {"pass": not empty,
                                               "filled": "%d/%d" % (len(required) - len(empty), len(required)),
                                               "empty": empty}

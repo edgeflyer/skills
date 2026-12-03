@@ -159,6 +159,10 @@ def classify(field):
     t = field.get("type")
     if n in ("case_id", "status", "status_reason"):
         return "system"
+    if t in ("integer", "number", "boolean"):
+        return None
+    if re.search(r"answer|qa\b|\bqa_|question|count|num_|_num\b|total_|^has_|^is_|summary|analysis", n):
+        return None
     if re.search(r"translat|bilingual|parallel", n):
         return "md" if t in ("string", None) else "md-inline"
     if re.search(r"glossary|term|dictionary|lexicon", n):
