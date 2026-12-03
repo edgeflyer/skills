@@ -16,10 +16,10 @@
 
 | 评分点 | 本 Skill 的做法 | 证据位置 | 自评 |
 |---|---|---|---|
-| 使用增益·增益可验证性 | 每个检查脚本把可数结果写进 checks/*.json，finalize 汇总到 result.json.self_check | result.json → self_check（各脚本 ok、counts、前 5 条问题） | |
+| 使用增益·增益可验证性 | 每个检查脚本把可数结果写进 checks/*.json，finalize 汇总到 result.json.verification 与 audit.json.self_check | result.json → verification；audit.json → self_check（各脚本 ok、counts、前 5 条问题） | |
 | 可靠体验·异常处理 | 缺失、未报告、冲突、工具失败、时间不足分开记录；不编造；状态四选一 | result.json → uncertainty、human_confirm、status、status_reason | |
-| 实际效果·结果可核验性 | 所有原文引用用统一的 5 键证据格式，收尾时 verify_quotes 逐条核对 | result.json → evidence 及各字段内的 evidence；self_check.verify_quotes | |
-| 可复核与溯源 | 记录输入文件哈希、工具版本、Skill 版本、用时；所有产物登记 | result.json → provenance、artifacts | |
+| 实际效果·结果可核验性 | 所有原文引用用统一的 5 键证据格式，收尾时 verify_quotes 逐条核对 | result.json → evidence 及各字段内的 evidence；audit.json → self_check.verify_quotes | |
+| 可复核与溯源 | 记录输入文件哈希、工具版本、Skill 版本、用时；所有产物登记 | audit.json → provenance、artifacts | |
 
 ## 三、题面评分维度（原文）
 
@@ -35,4 +35,4 @@
 
 1. 运行本 Skill 得到 /app/output/result.json 和产物；
 2. 按第一、二部分逐行打开“证据位置”核对，填写自评；
-3. 对“部分/未达到”的行，查看 result.json 的 uncertainty 与 human_confirm，确认是材料所限还是流程问题。
+3. 对“部分/未达到”的行，查看 result.json 的 uncertainty 与 audit.json 的 human_confirm，确认是材料所限还是流程问题。

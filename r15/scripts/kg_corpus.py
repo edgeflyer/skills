@@ -202,13 +202,18 @@ def file_names(value):
 def associate_files(root, entries, sources):
     manifest = root / "corpus-manifest.json"
     aggregate = root / "material.json"
-    formats = {path: file_format(path) for path in sorted(root.rglob("*"))
-               if path.is_file() and path not in (manifest, aggregate)}
+    every = {path: file_format(path) for path in sorted(root.rglob("*"))
+             if path.is_file() and path not in (manifest, aggregate)}
+    formats = {path: kind for path, kind in every.items() if kind}
     files = [path for path, kind in formats.items() if kind]
     relative = {path.relative_to(root).as_posix(): path for path in files}
+    relative_all = {path.relative_to(root).as_posix(): path for path in every}
     basenames = defaultdict(list)
+    basenames_all = defaultdict(list)
     for path in files:
         basenames[path.name].append(path)
+    for path in every:
+        basenames_all[path.name].append(path)
     assigned = {}
     for entry, source in zip(entries, sources):
         identifier = source["source_id"]
@@ -222,12 +227,23 @@ def associate_files(root, entries, sources):
                     if found in assigned and assigned[found] != identifier:
                         raise ValueError("同一材料文件被分配给两篇来源：{}".format(found))
                     assigned[found] = identifier
+    # manifest 点名的 PDF/文本等非结构化文件：不参与段落解析，但归属本篇（供哈希核对与补建索引）
+    for entry, source in zip(entries, sources):
+        identifier = source["source_id"]
+        for key in FILE_KEYS:
+            for name in file_names(entry.get(key)):
+                candidate = Path(name)
+                found = relative_all.get(candidate.as_posix())
+                if found is None and len(basenames_all[candidate.name]) == 1:
+                    found = basenames_all[candidate.name][0]
+                if found is not None and formats.get(found) is None:
+                    assigned.setdefault(found, identifier)
     for path in files:
         for index, role in enumerate(("primary", "secondary")):
             if index < len(sources) and role in path.name.casefold():
                 assigned.setdefault(path, sources[index]["source_id"])
                 break
-    return assigned, {path: formats[path] for path in assigned}
+    return assigned, {path: formats.get(path) for path in assigned}
 
 
 def json_paragraphs(value, section=None, refs=None, inherited=(None, None), in_array=False, *, root=False):
@@ -395,6 +411,8 @@ def build_corpus(args):
     for path, identifier in assigned.items():
         source_files[identifier].append(path)
         relative = path.relative_to(root).as_posix()
+        if formats.get(path) is None:
+            continue  # PDF/文本等非结构化文件只归属来源（哈希核对、r15_prepare 补建索引），不在本脚本解析
         try:
             if formats[path] == "xml":
                 paragraphs, doi = xml_document(path)

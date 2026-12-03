@@ -130,7 +130,13 @@ def add_evidence(target, rows, identifier):
             if not isinstance(entry, dict):
                 continue
             fields = {key: entry.get(key) for key in ("source_id", "paragraph_id", "quote")}
-            if not all(isinstance(value, str) and value.strip() for value in fields.values()):
+            if not (isinstance(fields["paragraph_id"], str) and fields["paragraph_id"].strip()):
+                # PDF/plain-text corpora: locate by unit_id (+ page) instead of a paragraph ID
+                if isinstance(entry.get("unit_id"), str) and entry["unit_id"].strip():
+                    fields = {"source_id": fields["source_id"], "unit_id": entry["unit_id"],
+                              "page": entry.get("page"), "quote": fields["quote"]}
+            if not all(isinstance(fields.get(key), str) and fields[key].strip()
+                       for key in ("source_id", "quote")) or not (fields.get("paragraph_id") or fields.get("unit_id")):
                 continue
             marker = (identifier, row[identifier], *fields.values())
             target.setdefault(marker, {identifier: row[identifier], **fields})

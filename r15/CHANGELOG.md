@@ -1,5 +1,35 @@
 # 更新记录（r15 文献知识图谱构建）
 
+## 0.3（2026-12-03）
+
+本轮改两类问题：**调用次数太多**（把多轮小步骤合并成两次脚本调用）和 **result.json 太大**（全量图谱内联）。
+
+### 新增 r15_prepare.py / r15_finish.py：两次调用完成全部机械步骤
+- **为什么**：旧 SKILL 要求执行者按第 1/2/4 步反复读写中间 JSONL（每篇 4–8 次请求反复构建、每批交付、逐轮核对），请求与时间预算紧张，且机械步骤（建索引、核验、导出、重放）不同执行者做法不一。
+- **做了什么**：`r15_prepare.py` 一次合并 probe + task.md 打印 + 语料索引（有 manifest 用 kg_corpus、没有 manifest 的多 PDF/MD/JSON 混合语料用 source_index）+ 来源核验写契约字段；`r15_finish.py` 一次合并 kg_build + kg_query + kg_export + 交付 + 离线重放核对 + 精简 result.json + finalize。两个脚本都只做机械步骤、可重复运行；节点/边/对齐/查询仍由执行者写在 $W 下。
+- **兼容性**：kg_build/kg_query/kg_export 的参数与调用链不变，单测与旧仿真数据原样可用。
+
+### result.json 瘦身（目标 < 40 KB）
+- **为什么**：旧版把全量图谱内联进 result.json，本地仿真实测 173.9 KB（g2，39 节点/48 边/6 查询）、278.7 KB（t1，32 节点/52 边/3 查询）、326.4 KB（v02b，41 节点/75 边/9 查询），接近平台限制且重复交付同一份数据。
+- **规则**：除非契约明确要求，result.json 里 queries 只放精炼结论摘要 + 命中节点/边 ID + 证据引用；nodes/edges 放精简视图（证据只留定位和逐字前缀短引），并新增 `graph_summary`：文件引用、节点数/边数/冲突数/对齐数/Top 节点、重放结论；超大图自动降档为优先子集（概念 + Top 度节点，跨篇/比较/矛盾边优先，graph_summary.truncated 记子集大小）。完整图谱（graph.json、nodes.jsonl、edges.jsonl、queries.json、可视化文件）照常交付到输出目录。
+- **实测**：evals/r15/case1 干跑（复用 v02b 的 41 节点/63 边/13 对齐与 9 条查询），result.json 32.3 KB，nodes 24/41、edges 36/75 截断子集 + 完整文件引用。
+
+### finish 自动保证可视化产物真实生成且非空
+- kg_export 的 PDF/SVG/PNG 都是标准库可生成的（PNG 逐级降级 matplotlib → dot → rsvg-convert → soffice → 内置光栅器）；finish 现在逐个校验 graph.svg/graph.png/graph.pdf 存在、非空且魔数正确，缺失时自动重跑 kg_export 补渲染，仍缺则记 tool_failure 并把 status 降为 partial（不再带着缺图宣称 success）。
+
+### 状态判定与校验收紧
+- kg_build 仍有 error 时 status 自动降为 partial（以前只写 unresolved_checks，仍标 success）；契约要求 string 类型的大表字段自动改写文件引用；r15_prepare 修正骨架里 status=null 不被 setdefault 覆盖的问题。
+
+### 文档重写与拆分
+- `SKILL.md` 重写瘦身（10.3 KB → 约 6.5 KB）：契约优先第一句；3 个 bash 块（prepare / 按需查询 / finish）；保留 `## Workflow`、`## Validation`、`## Failure Modes`、`## Budget` 四节；删除反复读写中间 JSONL 的多轮往返描述。
+- 新增 `references/rules.md`（实体/关系抽取依据、冲突处理、证据锚点的硬规则）、`references/schema.md`（graph.json/nodes/edges/queries/result.json 字段字典）、`references/evidence.md`（失败模式与修复对照，数据只来自 tests/test_r15_kg.py 与 sim/runs/r15-*，含本版新测量并标注日期环境）。
+- `README.md` 与 references 同步；`examples/README.md` 改为展示两次调用流程。
+
+### 对使用者的影响
+- 执行者按 3 次调用走流程（prepare → 抽图写 JSONL → finish），不再手工跑 kg_build/kg_query/kg_export 的组合命令（仍可单独运行）；SKILL 删除的细节移到 references。
+- result.json 内容变了：大表是精简视图 + graph_summary，评审要核对完整节点/边时读交付的 graph.json、nodes.jsonl、edges.jsonl、queries_results.json。
+- status=success 的要求更严（kg_build 0 error、预览齐全、≥3 个查询执行成功）。
+
 ## 0.2（2026-11-30）
 
 本轮只改一类问题：**交付物能不能被第三方直接核验**（来源核验、查询重放）。

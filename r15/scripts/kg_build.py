@@ -1,4 +1,7 @@
-"""Validate a knowledge graph and add explicitly supported instance links."""
+"""Validate a knowledge graph and add explicitly supported instance links.
+
+Evidence is located by (source_id, paragraph_id) for JSON/JATS corpora, or by (source_id, unit_id) + page for
+PDF/plain-text corpora indexed by common/source_index.py. Page fields are rejected only when no unit has a page."""
 
 import argparse
 from collections import Counter, defaultdict
@@ -100,7 +103,7 @@ def page_fields(value, path=()):
             yield from page_fields(item, path + (index,))
 
 
-def index_records(rows, identifier, issues):
+def index_records(rows, identifier, issues, paged=False):
     index = {}
     for row in rows:
         key = row.get(identifier)
@@ -112,21 +115,36 @@ def index_records(rows, identifier, issues):
             issue(issues, "error", code, "{} 重复".format(identifier), where)
         else:
             index[key] = row
-        for path in page_fields(row):
+        for path in ([] if paged else page_fields(row)):
             issue(issues, "error", "PAGE_FIELD_FORBIDDEN", "JATS 图谱不能使用非空页码",
                   dict(where, field=list(path)))
     return index
 
 
+class UnitIndex(defaultdict):
+    paged = False
+
+
 def index_units(path):
-    units = defaultdict(list)
+    """(source_id, paragraph_id) and (source_id, "unit:" + unit_id) -> normalized texts.
+
+    PDF/plain-text corpora (indexed by common/source_index.py) have no paragraph IDs: their evidence uses
+    unit_id + page, so units are also keyed by unit_id. units.paged is True when any unit carries a page."""
+    units = UnitIndex(list)
     for _, unit in read_jsonl(path):
         source, paragraph = unit.get("source_id"), unit.get("paragraph_id")
         loc = unit.get("loc") or {}
         if paragraph is None and loc.get("type") == "jats_paragraph":
             paragraph = loc.get("value")
-        if nonempty_text(source) and nonempty_text(paragraph) and isinstance(unit.get("text"), str):
-            units[source, paragraph].append(normalize(unit["text"]))
+        if not (nonempty_text(source) and isinstance(unit.get("text"), str)):
+            continue
+        text = normalize(unit["text"])
+        if nonempty_text(paragraph):
+            units[source, paragraph].append(text)
+        if nonempty_text(unit.get("unit_id")):
+            units[source, "unit:" + unit["unit_id"]].append(text)
+        if unit.get("page") is not None:
+            units.paged = True
     return units
 
 
@@ -145,6 +163,8 @@ def check_evidence(row, where, required, units, counts, issues):
             issue(issues, "error", "LOCATOR_NOT_FOUND", "证据缺少可定位的段落", location)
             continue
         source, paragraph, quote = (item.get(key) for key in ("source_id", "paragraph_id", "quote"))
+        if not nonempty_text(paragraph) and nonempty_text(item.get("unit_id")):
+            paragraph = "unit:" + item["unit_id"]
         if nonempty_text(row.get("source_id")) and source != row["source_id"]:
             what = "边" if "edge_id" in where else "节点"
             issue(issues, "error", "SOURCE_MISMATCH",
@@ -307,8 +327,8 @@ def build(args):
     counts = {"nodes": len(nodes), "edges": len(edges), "evidence": 0,
               "quotes_matched": 0, "quotes_unmatched": 0, "cross_source_edges": 0}
     issues = []
-    index = index_records(nodes, "node_id", issues)
-    edge_index = index_records(edges, "edge_id", issues)
+    index = index_records(nodes, "node_id", issues, units.paged)
+    edge_index = index_records(edges, "edge_id", issues, units.paged)
     pairs = alignment_pairs(alignment, index, issues)
     derived = check_nodes(nodes, index, edge_index, pairs, units, counts, issues)
     check_edges(edges, index, units, counts, issues)

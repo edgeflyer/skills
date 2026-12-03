@@ -1,4 +1,8 @@
-"""Export a local knowledge graph to GraphML, CSV, DOT, PDF, and an image preview."""
+"""Export a local knowledge graph to GraphML, CSV, DOT, PDF, and an image preview.
+
+graph.pdf is always written (pure Python). graph.png comes from matplotlib, Graphviz dot, rsvg-convert or
+LibreOffice when available, otherwise from a built-in rasterizer (standard library only, node IDs as labels),
+so a real PNG preview exists on every machine."""
 
 import argparse
 import csv
@@ -9,11 +13,13 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import textwrap
 import xml.etree.ElementTree as ET
+import zlib
 
 
 GRAPHML_NS = "http://graphml.graphdrawing.org/xmlns"
@@ -251,6 +257,112 @@ def pdf_bytes(nodes, edges, colors):
     pdf.extend(f"trailer\n<< /Size {count} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode("ascii"))
     return pdf
 
+# 3x5 bitmap glyphs for the built-in PNG rasterizer (rows top to bottom, "1" = ink)
+GLYPHS = dict(zip("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-_.:/()#", """
+111101101101111 010110010010111 111001111100111 111001111001111 101101111001001 111100111001111
+111100111101111 111001001001001 111101111101111 111101111001111 010101111101101 110101110101110
+011100100100011 110101101101110 111100110100111 111100110100100 011100101101011 101101111101101
+111010010010111 001001001101010 101101110101101 100100100100111 101111111101101 110101101101101
+010101101101010 110101110100100 010101101110011 110101110101101 011100010001110 111010010010010
+101101101101111 101101101101010 101101111111101 101101010101101 101101010010010 111001010100111
+000000111000000 000000000000111 000000000000010 000010000010000 001001010100100 010100100100010
+010001001001010 101111101111101""".split()))
+
+
+class Raster:
+    def __init__(self, width, height, background=(251, 252, 255)):
+        self.width, self.height = width, height
+        self.pixels = bytearray(bytes(background) * (width * height))
+
+    def dot(self, x, y, color):
+        x, y = int(round(x)), int(round(y))
+        if 0 <= x < self.width and 0 <= y < self.height:
+            offset = (y * self.width + x) * 3
+            self.pixels[offset:offset + 3] = bytes(color)
+
+    def line(self, start, end, color, width=1):
+        steps = max(1, int(math.hypot(end[0] - start[0], end[1] - start[1])))
+        for step in range(steps + 1):
+            x = start[0] + (end[0] - start[0]) * step / steps
+            y = start[1] + (end[1] - start[1]) * step / steps
+            for offset in range(width):
+                self.dot(x + offset, y, color)
+
+    def disc(self, center, radius, fill, outline):
+        cx, cy = center
+        for dy in range(-radius, radius + 1):
+            for dx in range(-radius, radius + 1):
+                distance = dx * dx + dy * dy
+                if distance <= radius * radius:
+                    self.dot(cx + dx, cy + dy, outline if distance > (radius - 1.5) ** 2 else fill)
+
+    def text(self, center, text, color, scale=2):
+        text = "".join(char for char in text.upper() if char in GLYPHS or char == " ")
+        left = center[0] - len(text) * 4 * scale / 2
+        for index, char in enumerate(text):
+            bits = GLYPHS.get(char)
+            if not bits:
+                continue
+            for position, bit in enumerate(bits):
+                if bit == "1":
+                    row, column = divmod(position, 3)
+                    for sy in range(scale):
+                        for sx in range(scale):
+                            self.dot(left + (index * 4 + column) * scale + sx, center[1] + row * scale + sy, color)
+
+    def png(self):
+        stride = self.width * 3
+        raw = b"".join(b"\x00" + bytes(self.pixels[row * stride:(row + 1) * stride]) for row in range(self.height))
+
+        def chunk(tag, data):
+            return (struct.pack(">I", len(data)) + tag + data +
+                    struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+        header = struct.pack(">IIBBBBB", self.width, self.height, 8, 2, 0, 0, 0)
+        return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
+
+
+def hex_rgb(color):
+    return tuple(int(color[index:index + 2], 16) for index in (1, 3, 5))
+
+
+def builtin_png(nodes, edges, colors, size, positions):
+    """Standard-library PNG: circular layout, curved directed edges, node IDs plus ASCII part of labels."""
+    scale = min(1.0, 1400 / size)
+    canvas = Raster(int(size * scale), int(size * scale))
+    point = lambda xy: (xy[0] * scale, xy[1] * scale)  # noqa: E731
+    edge_color = (92, 113, 133)
+    for points, _, _ in edge_shapes(edges, positions):
+        points = [point(xy) for xy in points]
+        samples = []
+        for step in range(41):
+            t = step / 40
+            if len(points) == 3:
+                (ax, ay), (cx, cy), (bx, by) = points
+                samples.append(((1 - t) ** 2 * ax + 2 * (1 - t) * t * cx + t * t * bx,
+                                (1 - t) ** 2 * ay + 2 * (1 - t) * t * cy + t * t * by))
+            else:
+                (ax, ay), (c1x, c1y), (c2x, c2y), (bx, by) = points
+                samples.append(((1 - t) ** 3 * ax + 3 * (1 - t) ** 2 * t * c1x + 3 * (1 - t) * t * t * c2x + t ** 3 * bx,
+                                (1 - t) ** 3 * ay + 3 * (1 - t) ** 2 * t * c1y + 3 * (1 - t) * t * t * c2y + t ** 3 * by))
+        for start, end in zip(samples, samples[1:]):
+            canvas.line(start, end, edge_color)
+        (px, py), (ex, ey) = samples[-4], samples[-1]
+        angle = math.atan2(ey - py, ex - px)
+        for turn in (2.6, -2.6):
+            canvas.line((ex, ey), (ex + 8 * math.cos(angle + turn), ey + 8 * math.sin(angle + turn)), edge_color, 2)
+    for _, label_at, label in edge_shapes(edges, positions):
+        x, y = point(label_at)
+        canvas.text((x, y - 6), str(label)[:16].replace("_", " "), (110, 124, 140), 1)
+    for node in nodes:
+        x, y = point(positions[node["node_id"]])
+        canvas.disc((int(x), int(y)), 9, hex_rgb(node_color(node, colors)), (53, 74, 96))
+        canvas.text((x, y + 13), str(node["node_id"])[:12], (36, 53, 72))
+        ascii_label = re.sub(r"[^A-Za-z0-9 ._:/()#-]", "", " ".join(str(node.get("label") or "").split()))[:18]
+        if ascii_label.strip():
+            canvas.text((x, y + 26), ascii_label.strip(), (90, 105, 120), 1)
+    canvas.text((canvas.width / 2, 12), "BUILT-IN PREVIEW: NODE IDS - FULL LABELS IN GRAPH.PDF", (53, 74, 96))
+    return canvas.png()
+
 
 def svg_text(nodes, edges, colors, size, positions):
     root = ET.Element("svg", xmlns=SVG_NS, width=str(size), height=str(size),
@@ -347,24 +459,32 @@ def render_preview(directory, nodes, edges, colors):
     with tempfile.TemporaryDirectory(dir=directory, prefix=".graph-preview-") as folder:
         tmp = Path(folder).resolve()
         staging = tmp / "graph.png"
+        # SVG 是纯 Python 产物，任何渲染分支都必须写出（matplotlib 分支原来漏写，导致有 mpl 的环境缺 svg）
+        write_atomic(svg, svg_text(nodes, edges, colors, size, positions))
         try:
             painted = matplotlib_preview(staging, nodes, edges, colors, size, positions, tmp / "mpl")
         except Exception:
             painted = False
         if painted and valid_png(staging):
             os.replace(staging, png)
-            return [png]
+            return [svg, png]
         if command_succeeds("dot", ("-Tpng", directory / "graph.dot", "-o", staging)) and valid_png(staging):
             os.replace(staging, png)
-            return [png]
+            return [svg, png]
 
-        write_atomic(svg, svg_text(nodes, edges, colors, size, positions))
         if command_succeeds("rsvg-convert", ("-o", staging, svg)) and valid_png(staging):
             os.replace(staging, png)
             return [svg, png]
         profile = "-env:UserInstallation=" + (tmp / "lo-profile").as_uri()
         args = (profile, "--headless", "--convert-to", "png", "--outdir", tmp, svg.resolve())
         if command_succeeds("soffice", args) and valid_png(staging):
+            os.replace(staging, png)
+            return [svg, png]
+        try:
+            write_atomic(staging, builtin_png(nodes, edges, colors, size, positions))
+        except Exception:
+            pass
+        if valid_png(staging):
             os.replace(staging, png)
             return [svg, png]
     png.unlink(missing_ok=True)
