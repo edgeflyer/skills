@@ -1,7 +1,14 @@
-"""Run local queries over a knowledge graph and collect their source evidence."""
+#!/usr/bin/env python3
+"""Deterministic, offline-replayable query engine over a knowledge graph.
+
+Supports 6 operations: match, neighbors, path, shared_concepts, conflicts, compare.
+Usage:
+  python3 kg_query.py --graph graph.json --queries queries.json --out queries_results.json \
+      [--write-runner run_queries.sh] [--expect expected_results.json]
+"""
 
 import argparse
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 import json
 import os
 from pathlib import Path
@@ -10,17 +17,21 @@ import sys
 import tempfile
 
 
-OPERATIONS = ("match", "neighbors", "path", "shared_concepts")
+OPERATIONS = ("match", "neighbors", "path", "shared_concepts", "conflicts", "compare")
 FILTERS = ("node_id", "label_contains", "type", "scope", "source_id")
-SPEC_KEYS = {"match": ("head", "relation", "relations", "tail"),
-             "neighbors": ("node", "depth", "relation", "relations"),
-             "path": ("from", "to", "max_hops", "relation", "relations"),
-             "shared_concepts": ("sources",)}
+SPEC_KEYS = {
+    "match": ("head", "relation", "relations", "tail"),
+    "neighbors": ("node", "depth", "relation", "relations"),
+    "path": ("from", "to", "max_hops", "relation", "relations"),
+    "shared_concepts": ("sources",),
+    "conflicts": ("relation", "relations", "cross_source_only", "include_negative"),
+    "compare": ("concept", "nodes", "relation", "relations", "group_by_source"),
+}
 MISSING = object()
 
 
 def read_text(path):
-    data = path.read_bytes()
+    data = Path(path).read_bytes()
     for encoding in ("utf-8", "utf-8-sig", "gb18030"):
         try:
             return data.decode(encoding).lstrip("\ufeff")
@@ -30,14 +41,15 @@ def read_text(path):
 
 
 def write_atomic(path, content):
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8",
+    with tempfile.NamedTemporaryFile(dir=str(path.parent), mode="w", encoding="utf-8",
                                      newline="\n", delete=False) as handle:
         temporary = handle.name
         try:
             handle.write(content)
             handle.close()
-            os.replace(temporary, path)
+            os.replace(temporary, str(path))
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
@@ -67,7 +79,6 @@ def matching_nodes(nodes, spec):
 
 
 def spec_relations(spec):
-    """relation / relations are accepted as synonyms in every operation."""
     if spec.get("relation") is not None and spec.get("relations") is not None:
         raise ValueError("relation 和 relations 只能写一个")
     return parse_relations(spec.get("relations", spec.get("relation")))
@@ -131,7 +142,6 @@ def add_evidence(target, rows, identifier):
                 continue
             fields = {key: entry.get(key) for key in ("source_id", "paragraph_id", "quote")}
             if not (isinstance(fields["paragraph_id"], str) and fields["paragraph_id"].strip()):
-                # PDF/plain-text corpora: locate by unit_id (+ page) instead of a paragraph ID
                 if isinstance(entry.get("unit_id"), str) and entry["unit_id"].strip():
                     fields = {"source_id": fields["source_id"], "unit_id": entry["unit_id"],
                               "page": entry.get("page"), "quote": fields["quote"]}
@@ -140,6 +150,78 @@ def add_evidence(target, rows, identifier):
                 continue
             marker = (identifier, row[identifier], *fields.values())
             target.setdefault(marker, {identifier: row[identifier], **fields})
+
+
+def summarize_subgraph(operation, results, nodes):
+    nids, eids, lines = [], [], []
+
+    def add_n(x):
+        if x and x not in nids:
+            nids.append(x)
+
+    def add_e(x):
+        if x and x not in eids:
+            eids.append(x)
+
+    def label_of(nid):
+        n = nodes.get(nid) or {}
+        return "{}({})".format(n.get("label") or nid, nid)
+
+    for item in results:
+        if operation in ("match", "conflicts"):
+            e = item["edge"]
+            add_e(e.get("edge_id"))
+            add_n(e.get("head"))
+            add_n(e.get("tail"))
+            cond = "；".join("{}={}".format(k, v) for k, v in (e.get("conditions") or {}).items())
+            lines.append("{} —{}{}→ {} [{}]".format(
+                label_of(e.get("head")), e.get("relation"),
+                "(否定)" if e.get("polarity") == "negative" else "",
+                label_of(e.get("tail")),
+                "{}{}".format(e.get("edge_id"), "；" + cond if cond else ""),
+            ))
+        elif operation == "shared_concepts":
+            c = item["concept"]
+            add_n(c.get("node_id"))
+            parts = []
+            for src, ids in (item.get("instances") or {}).items():
+                for x in ids:
+                    add_n(x)
+                parts.append("{}→{}".format(src, "、".join(label_of(x) for x in ids)))
+            lines.append("概念 {}：{}".format(label_of(c.get("node_id")), "；".join(parts)))
+        elif operation == "path":
+            for n in item.get("nodes") or []:
+                add_n(n.get("node_id"))
+            steps = []
+            for e in item.get("edges") or []:
+                add_e(e.get("edge_id"))
+                arrow = "—{}→".format(e.get("relation")) if e.get("direction") != "backward" else "←{}—".format(e.get("relation"))
+                steps.append("{} {}".format(label_of(e.get("from")), arrow))
+            if item.get("nodes"):
+                steps.append(label_of(item["nodes"][-1].get("node_id")))
+            lines.append("{} 跳：{}".format(item.get("hops", 0), " ".join(steps)))
+        elif operation == "neighbors":
+            for n in item.get("nodes") or []:
+                add_n(n.get("node_id"))
+            rels = Counter(e.get("relation") for e in item.get("edges") or [])
+            for e in item.get("edges") or []:
+                add_e(e.get("edge_id"))
+            lines.append("{} 节点 / {} 边；关系 {}".format(
+                len(item.get("nodes") or []), len(item.get("edges") or []),
+                "、".join("{}×{}".format(k, v) for k, v in rels.most_common()),
+            ))
+        elif operation == "compare":
+            entries = item.get("entries") or ([item] if "node" in item else [])
+            for entry in entries:
+                n = entry.get("node") or {}
+                add_n(n.get("node_id"))
+                for rel_row in entry.get("relations") or []:
+                    add_e(rel_row.get("edge_id"))
+                attrs = json.dumps(n.get("attributes") or {}, ensure_ascii=False)
+                lines.append("[{}] {} attrs={} ({} 条相关边)".format(
+                    n.get("source_id"), label_of(n.get("node_id")), attrs, len(entry.get("relations") or []),
+                ))
+    return {"node_ids": nids, "edge_ids": eids, "summary_lines": lines}
 
 
 class KnowledgeGraph:
@@ -182,8 +264,7 @@ class KnowledgeGraph:
         outgoing = [edge for edge in self.edges if edge["head"] in heads]
         if not outgoing:
             return [], "有 head 节点，但这些节点没有出边"
-        related = [edge for edge in outgoing
-                   if relations is None or edge.get("relation") in relations]
+        related = [edge for edge in outgoing if relations is None or edge.get("relation") in relations]
         if not related:
             return [], "有 head 节点但没有 relation={} 的边".format(spec.get("relations", spec.get("relation")))
         results = [
@@ -201,7 +282,6 @@ class KnowledgeGraph:
         relations = spec_relations(spec)
         if not starts:
             return [], "没有节点匹配 node 过滤条件"
-
         reached = set(starts)
         links = set()
         filtered = False
@@ -236,7 +316,6 @@ class KnowledgeGraph:
             return [], "没有节点匹配 from 过滤条件"
         if not goals:
             return [], "没有节点匹配 to 过滤条件"
-
         prior = dict.fromkeys(starts)
         queue = deque((key, 0) for key in starts)
         while queue:
@@ -292,10 +371,107 @@ class KnowledgeGraph:
         reason = "没有概念在每个指定来源中都有 instance"
         return results, None if results else reason + ("（应用 edge_where 后）" if edge_where else "")
 
+    def conflicts(self, spec, edge_where):
+        relations = spec_relations(spec)
+        if relations is None:
+            relations = {"contradicts"}
+        cross_only = spec.get("cross_source_only", False)
+        if not isinstance(cross_only, bool):
+            raise ValueError("cross_source_only 必须是布尔值")
+        include_negative = spec.get("include_negative", False)
+        if not isinstance(include_negative, bool):
+            raise ValueError("include_negative 必须是布尔值")
+        candidates = []
+        for edge in self.edges:
+            if edge.get("derived"):
+                continue
+            hit_rel = edge.get("relation") in relations
+            hit_neg = include_negative and edge.get("polarity") == "negative"
+            if not (hit_rel or hit_neg):
+                continue
+            head, tail = self.nodes[edge["head"]], self.nodes[edge["tail"]]
+            if cross_only:
+                is_cross = (
+                    edge.get("source_id") is None
+                    or (head.get("source_id") and tail.get("source_id") and head["source_id"] != tail["source_id"])
+                )
+                if not is_cross:
+                    continue
+            if matches_edge(edge, edge_where):
+                candidates.append({"edge": edge, "head": head, "tail": tail})
+        if not candidates:
+            return [], "图中没有符合条件的冲突或否定关系边"
+        return candidates, None
+
+    def compare(self, spec, edge_where):
+        concept_spec = spec.get("concept")
+        nodes_spec = spec.get("nodes")
+        if concept_spec is None and nodes_spec is None:
+            raise ValueError("compare 查询需要指定 concept 或 nodes 过滤器")
+        relations = spec_relations(spec)
+        group_by_source = spec.get("group_by_source", True)
+        if not isinstance(group_by_source, bool):
+            raise ValueError("group_by_source 必须是布尔值")
+
+        target_ids = []
+        if concept_spec is not None:
+            cids = matching_nodes(self.nodes, concept_spec)
+            for cid in cids:
+                for src, inst_ids in self.instances.get(cid, {}).items():
+                    for nid in inst_ids:
+                        if nid not in target_ids:
+                            target_ids.append(nid)
+        if nodes_spec is not None:
+            for nid in matching_nodes(self.nodes, nodes_spec):
+                if nid not in target_ids:
+                    target_ids.append(nid)
+        if not target_ids:
+            return [], "没有匹配对比目标的节点"
+
+        entries = []
+        participating_edges = []
+        for nid in target_ids:
+            node = self.nodes[nid]
+            rel_rows = []
+            seen_e = set()
+            for neighbor, idx in self.adjacency[nid]:
+                edge = self.edges[idx]
+                eid = edge.get("edge_id")
+                if eid in seen_e:
+                    continue
+                if edge.get("derived") and (relations is None or "is_instance_of" not in relations):
+                    continue
+                if relations is not None and edge.get("relation") not in relations:
+                    continue
+                if not matches_edge(edge, edge_where):
+                    continue
+                seen_e.add(eid)
+                participating_edges.append(edge)
+                direction = "outgoing" if edge["head"] == nid else "incoming"
+                other = self.nodes[neighbor]
+                rel_rows.append({
+                    "edge_id": eid,
+                    "direction": direction,
+                    "relation": edge.get("relation"),
+                    "polarity": edge.get("polarity"),
+                    "conditions": edge.get("conditions") or {},
+                    "counterpart": {"node_id": other.get("node_id"), "label": other.get("label"), "type": other.get("type")},
+                    "evidence": edge.get("evidence") or [],
+                })
+            entries.append({"node": node, "relations": rel_rows})
+
+        if group_by_source:
+            by_src = {}
+            for entry in entries:
+                sid = entry["node"].get("source_id") or "_concept"
+                by_src.setdefault(sid, []).append(entry)
+            return [{"source_id": sid, "entries": grp, "_edges": participating_edges} for sid, grp in by_src.items()], None
+        return [{"source_id": None, "entries": entries, "_edges": participating_edges}], None
+
     def query(self, row):
         keys = [operation for operation in OPERATIONS if operation in row]
         if len(keys) != 1 or not isinstance(row[keys[0]], dict):
-            raise ValueError("每项查询需要恰好一个查询对象")
+            raise ValueError("每项查询需要恰好一个查询对象（{}）".format("/".join(OPERATIONS)))
         operation = keys[0]
         spec = row[operation]
         unknown = sorted(set(spec).difference(SPEC_KEYS[operation]))
@@ -311,39 +487,55 @@ class KnowledgeGraph:
         results, reason = getattr(self, operation)(spec, edge_where)
 
         evidence = {}
+        clean_results = []
         for item in results:
-            if operation == "match":
+            if operation in ("match", "conflicts"):
                 nodes = (item["head"], item["tail"])
                 edges = (item["edge"],)
+                clean_results.append(item)
             elif operation == "shared_concepts":
                 nodes = [item["concept"]]
-                nodes.extend(self.nodes[key] for keys in item["instances"].values() for key in keys)
+                nodes.extend(self.nodes[key] for keys_list in item["instances"].values() for key in keys_list)
                 edges = []
+                clean_results.append(item)
+            elif operation == "compare":
+                nodes = [entry["node"] for entry in item["entries"]]
+                edges = item.get("_edges", [])
+                clean_results.append({"source_id": item["source_id"], "entries": item["entries"]})
             else:
                 nodes, edges = item["nodes"], item["edges"]
+                clean_results.append(item)
             add_evidence(evidence, edges, "edge_id")
             add_evidence(evidence, nodes, "node_id")
-        response = {"query_id": row.get("query_id"), "question": row.get("question"),
-                    "spec": {operation: spec}, "n_results": len(results), "results": results,
-                    "evidence": list(evidence.values()), "empty_reason": reason}
+
+        response = {
+            "query_id": row.get("query_id"),
+            "question": row.get("question"),
+            "spec": {operation: spec},
+            "n_results": len(clean_results),
+            "results": clean_results,
+            "subgraph_summary": summarize_subgraph(operation, clean_results, self.nodes),
+            "evidence": list(evidence.values()),
+            "empty_reason": reason,
+        }
+        if isinstance(row.get("answer"), str) and row["answer"].strip():
+            response["answer"] = row["answer"].strip()
         if "edge_where" in row:
             response["spec"]["edge_where"] = edge_where
         if group_by is not None:
             response["spec"]["group_by"] = group_by
-            response["groups"] = group_results(results, group_by)
+            response["groups"] = group_results(clean_results, group_by)
         return response
 
 
 RUNNER = """#!/bin/sh
 # 离线重放图谱查询（只需 Python 3 标准库）：在本目录运行 sh {runner}
-# 用 kg_query.py 在 {graph} 上重新执行 {queries}，并与已交付的 {results} 逐项比较。
 cd "$(dirname "$0")" || exit 1
 python3 kg_query.py --graph {graph_q} --queries {queries_q} --out "${{TMPDIR:-/tmp}}/kg_query.rerun.json" --expect {results_q}
 """
 
 
-def compare(results, expected_path):
-    """Return labels of positions whose rerun differs from the delivered results file (order-sensitive)."""
+def compare_results(results, expected_path):
     expected = json.loads(read_text(expected_path))
     current = json.loads(json.dumps(results, ensure_ascii=False))
     if not isinstance(expected, list):
@@ -360,7 +552,6 @@ def compare(results, expected_path):
 
 
 def run_queries(graph, queries):
-    """Run each query on its own: a bad definition becomes an error row instead of aborting the rest."""
     results, failed, seen, duplicates = [], [], set(), []
     for position, row in enumerate(queries, 1):
         identifier = row.get("query_id") if isinstance(row, dict) else None
@@ -377,9 +568,17 @@ def run_queries(graph, queries):
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
             reason = " ".join(str(exc).split()) or type(exc).__name__
             failed.append((str(identifier), reason))
-            results.append({"query_id": identifier, "question": row.get("question") if isinstance(row, dict) else None,
-                            "spec": row if isinstance(row, dict) else None, "n_results": 0, "results": [],
-                            "evidence": [], "empty_reason": None, "error": "查询定义无效：" + reason})
+            results.append({
+                "query_id": identifier,
+                "question": row.get("question") if isinstance(row, dict) else None,
+                "spec": row if isinstance(row, dict) else None,
+                "n_results": 0,
+                "results": [],
+                "subgraph_summary": {"node_ids": [], "edge_ids": [], "summary_lines": []},
+                "evidence": [],
+                "empty_reason": None,
+                "error": "查询定义无效：" + reason,
+            })
     return results, failed, duplicates
 
 
@@ -388,10 +587,8 @@ def main():
     parser.add_argument("--graph", type=Path, required=True)
     parser.add_argument("--queries", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--expect", type=Path,
-                        help="与已交付的查询结果文件逐项比较，不一致时退出码为 1（离线重放核对）")
-    parser.add_argument("--write-runner", type=Path,
-                        help="写一个 run_queries.sh：放在交付目录里，用相对路径重放查询并与已交付结果比较")
+    parser.add_argument("--expect", type=Path, help="与已交付结果逐项比对，不一致时退出码为 1")
+    parser.add_argument("--write-runner", type=Path, help="写出可离线重放脚本 run_queries.sh")
     args = parser.parse_args()
     try:
         graph = KnowledgeGraph(json.loads(read_text(args.graph)))
@@ -407,21 +604,20 @@ def main():
         if len(results) > limit:
             print("其余 {} 条查询见 {}".format(len(results) - limit, args.out))
         if duplicates:
-            print("警告：query_id 重复 {}，请改成唯一编号（重放按顺序比对）".format("、".join(duplicates[:10])))
+            print("警告：query_id 重复 {}，请改成唯一编号".format("、".join(duplicates[:10])))
         if failed:
-            print("有 {} 条查询定义无效，已在结果里标 error，其余照常执行；改好 queries.json 后重跑本命令".format(len(failed)))
+            print("有 {} 条查询定义无效，已在结果中标 error，其余照常执行".format(len(failed)))
         if args.write_runner:
             write_atomic(args.write_runner, RUNNER.format(
                 runner=args.write_runner.name, graph=args.graph.name, queries=args.queries.name,
                 results=args.out.name, graph_q=shlex.quote(args.graph.name),
                 queries_q=shlex.quote(args.queries.name), results_q=shlex.quote(args.out.name)))
-            print("重放脚本 {}（与 kg_query.py、{}、{}、{} 一起交付）".format(
-                args.write_runner, args.graph.name, args.queries.name, args.out.name))
+            print("重放脚本 {}".format(args.write_runner))
         if queries and len(failed) == len(queries):
             print("kg_query: 全部查询定义都无效，见 {}".format(args.out), file=sys.stderr)
             return 1
         if args.expect:
-            differ = compare(results, args.expect)
+            differ = compare_results(results, args.expect)
             if differ:
                 print("重放不一致：{} 与 {} 不同".format("、".join(differ[:10]), args.expect.name))
                 return 1

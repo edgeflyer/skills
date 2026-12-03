@@ -1,60 +1,55 @@
-# 文献知识图谱构建
+# 文献知识图谱构建（r15 v2）
 
-> 本目录是一个可被 Agent 调用的 Skill（入口 `SKILL.md`）。主要面向官方评测 Harness，也可以在任何能读写文件、运行 Python 的 Agent 中使用。
+> 面向科研文献知识图谱任务的“零黑盒、高杠杆”独立 Skill（入口：[SKILL.md](SKILL.md)）。完全脱离历史公共模板包袱，由 4 个互不干扰的 Python 标准库工具与一套科研知识图谱专家方法论组成。
 
-## 解决什么问题
-基础 Agent 按字符串把两篇论文的同名样品/模型/数据集合并，把第一篇的 DOI 套到第二篇，编造页码，列出查询却不实际执行，还把全量图谱内联进 result.json 导致结果文件超限。
+## 设计哲学：契约归模型，工具做硬活
 
-本 Skill 的做法：**确定性的工作交给脚本**（解析、核对、计数、格式化、精简），**需要理解的判断交给模型**，并把每一步的依据和自检结果写进结果，便于第三方复核。
+旧式框架常强行接管 `result.json`、按预设字段名猜映射、或因固定大小阈值暴力截断图谱内容。本版从第一性原理彻底重构：
 
-## 输入与输出
-- **输入**：多篇论文的 JSON/JATS（如 corpus-manifest.json、material.json、primary/secondary-material.json、publisher XML），或没有 manifest 的多文件语料（多 PDF/MD/JSON 混合）。
-- **输出**：graph.json（节点、边、对齐决定、统计）、nodes.jsonl/edges.jsonl（完整证据）、queries_results.json（实际执行的查询、结果子图、证据、空结果原因）、kg_query.py + queries.json + run_queries.sh（可离线重放）、graph.graphml/nodes.csv/edges.csv/graph.dot、graph.svg/graph.png/graph.pdf（可视化，总真实生成且非空）、result.json。
-- `result.json` 是精简视图（目标 < 40 KB）：契约字段（nodes/edges/alignment_decisions/queries/source_audit 自动映射契约原名）、`status`（success / partial / unknown / refused）与原因、`uncertainty`（材料缺失、未报告、冲突、工具失败分开列）、`verification`（各检查脚本通过与否与计数）、`audit_file`、`graph_summary`（文件引用 + 节点数/边数/冲突数/Top 节点等统计摘要；超大图只放优先子集）。完整图谱与证据在交付文件里；改动记录、产物清单、来源哈希、用时在 audit.json。
+- **契约控制权完全归还模型**：无论任务要求扁平字段、`graph: {nodes, edges}` 嵌套结构、`allows_extra: false` 严格模式，还是数组/对象形态的 `uncertainty`，模型直接按 `/input/case.json` 的 `output_contract` 精准构造 `/app/output/result.json`。
+- **只读工具绝不改写结果**：`kg_ingest.py` 与 `kg_check.py` 对 `/app/output/result.json` 严格只读零副作用，不拆分官方未要求的 `audit.json`。
+- **确定性硬活交给标准库脚本**：仅靠 Python ≥ 3.8 标准库即可完成语料审计、弹性图谱验证、增量更新、6 类可重放查询与 SVG/PDF/PNG 渲染，无任何外部依赖。
 
-## 调用方式
-1. **作为 Skill**：把本目录放到 Agent 的 skills 目录（官方评测 Harness 为 `/skills/weekly-skill/`），给出任务（`/input/task.md` 与材料）。Agent 按 `SKILL.md` 的步骤执行：`r15_prepare.py` 建索引 → 逐篇抽图写 JSONL → `r15_finish.py` 收尾。
-2. **手工运行脚本**：所有脚本都是独立命令行程序，`python3 scripts/<脚本>.py --help` 查看参数。路径默认值可用环境变量覆盖：`CASE_INPUT_DIR`（默认 `/input`）、`CASE_WORK_DIR`（默认 `/app/work`）、`CASE_OUTPUT_DIR`（默认 `/app/output`）。
+## 文件清单（共 10 个纯净文本文件）
 
-本地完整走一遍：
+| 文件 | 作用 |
+|---|---|
+| `SKILL.md` | 专家方法论与 4 工具速查（Agent 运行入口） |
+| `README.md` | 架构说明与快速开始 |
+| `GITHUB_URL.txt` | 公开仓库地址 |
+| `examples/end_to_end_example.md` | 通用科研场景端到端完整示范（含增量更新与异构契约） |
+| `references/kg_rubric_and_patterns.md` | 本体建模、跨篇对齐边界、查询模式与防陷阱参考 |
+| `references/self_eval_benchmark.md` | 本地同条件对照评估与正/警/负回归验收方案 |
+| `scripts/kg_ingest.py` | 只读语料索引（Manifest/JATS/XML/PDF/MD）、来源哈希与 XML 交叉审计、内建 `--show` 阅读器 |
+| `scripts/kg_build.py` | 弹性 JSONL/数组校验、近似引文片段提示、`--base-graph` 增量合并、GraphML/CSV/DOT/SVG/PDF/PNG 导出 |
+| `scripts/kg_query.py` | 6 类图查询（`match`/`neighbors`/`path`/`shared_concepts`/`conflicts`/`compare`）+ `run_queries.sh` 离线重放 |
+| `scripts/kg_check.py` | 只读分层体检门禁（Tier 1 硬阻断退 1 / Tier 2 科研告警退 0） |
+
+## 快速开始
+
 ```bash
-export CASE_INPUT_DIR=$PWD/examples/input CASE_WORK_DIR=/tmp/work CASE_OUTPUT_DIR=/tmp/output
-python3 scripts/r15_prepare.py
-# 按 SKILL.md 抽图写 $CASE_WORK_DIR/nodes.jsonl、edges.jsonl、alignment.json、queries.json
-python3 scripts/r15_finish.py
+export CASE_INPUT_DIR=/path/to/input CASE_WORK_DIR=/tmp/work CASE_OUTPUT_DIR=/tmp/out
+S=/path/to/r15/scripts
+
+# 1. 只读盘点语料、核验来源并按需阅读原文
+python3 $S/kg_ingest.py --input $CASE_INPUT_DIR --work $CASE_WORK_DIR
+python3 $S/kg_ingest.py --show --work $CASE_WORK_DIR --source primary --max-chars 16000
+
+# 2. 校验图谱（增量更新加 --base-graph）并导出可视化预览
+python3 $S/kg_build.py --nodes $CASE_WORK_DIR/nodes.jsonl --edges $CASE_WORK_DIR/edges.jsonl \
+  --units $CASE_WORK_DIR/units.jsonl --sources $CASE_WORK_DIR/sources.json \
+  --alignment $CASE_WORK_DIR/alignment.json --out $CASE_OUTPUT_DIR/graph.json --export-dir $CASE_OUTPUT_DIR
+
+# 3. 执行离线可重放查询（含 compare / conflicts）
+python3 $S/kg_query.py --graph $CASE_OUTPUT_DIR/graph.json --queries $CASE_OUTPUT_DIR/queries.json \
+  --out $CASE_OUTPUT_DIR/queries_results.json --write-runner $CASE_OUTPUT_DIR/run_queries.sh
+cp $S/kg_query.py $CASE_OUTPUT_DIR/kg_query.py && (cd $CASE_OUTPUT_DIR && sh run_queries.sh)
+
+# 4. 模型按契约写完 result.json 后执行只读分层体检
+python3 $S/kg_check.py --result $CASE_OUTPUT_DIR/result.json --input $CASE_INPUT_DIR --work $CASE_WORK_DIR --output $CASE_OUTPUT_DIR
 ```
 
-## 脚本
-| 脚本 | 作用 |
-|---|---|
-| `scripts/r15_prepare.py` | 第 1 步一次调用：probe + task.md 打印 + 语料索引（kg_corpus 或 source_index）+ 来源核验写契约字段 |
-| `scripts/r15_finish.py` | 收尾一次调用：kg_build → kg_query → kg_export → 交付 + 离线重放 → 精简 result.json → finalize |
-| `scripts/kg_corpus.py` | 有 manifest 时按组织方段落 ID 逐篇建索引（JSON/JATS 按内容识别）；输出 source_audit.json：DOI 身份、manifest 哈希、出版方 XML 逐段比对、汇总索引归属 |
-| `scripts/kg_build.py` | 节点/边/对齐的完整性与证据校验（引文逐字核对、词表、禁止页码字段），派生 is_instance_of 边 |
-| `scripts/kg_query.py` | match / neighbors / path / shared_concepts 四类查询的执行器；`--write-runner` 生成离线重放脚本，`--expect` 与已交付结果逐项比较 |
-| `scripts/kg_export.py` | 导出 GraphML/CSV/DOT 与 SVG/PNG/PDF 渲染（PDF 纯标准库；PNG 逐级降级到内置光栅器，保证总有一张真实图） |
-| `scripts/common/probe.py` | 盘点输入、识别 output_contract、探测工具，写 result.json 骨架 |
-| `scripts/common/source_index.py` | 把 PDF/MD/TeX/DOCX/HTML/JATS/JSON/CSV 切成带定位的原文单元 units.jsonl |
-| `scripts/common/result_tool.py` | 分字段读写 result.json，交付并登记产物，记录不确定项与状态 |
-| `scripts/common/verify_quotes.py` | 逐条核对结果中的原文短引是否逐字出现在所指位置 |
-| `scripts/common/show_units.py` | 按章节、页码、关键词、阅读序号紧凑打印原文单元 |
-| `scripts/common/finalize.py` | 校验契约字段、汇总自检、登记产物、补渲染预览、写来源与用时，拆分 audit.json |
+## 依赖与适用边界
 
-## 依赖
-- Python ≥ 3.8；脚本只用标准库，可选依赖缺失时自动降级。
-- 仅 Python 标准库；可选 matplotlib 或 graphviz dot 生成 PNG。
-- 不联网，不调用外部接口。
-
-## 适用范围与限制
-实体与关系由模型抽取，脚本负责证据和结构约束；查询语言只覆盖 match / neighbors / path / shared_concepts 四类模式。
-所有脚本只输出从输入中得到的信息；遇到缺失、冲突、无法判断的情况会如实记录，不会补造数据。
-
-## 自查方法
-- 每个检查脚本把结果写到 `$CASE_WORK_DIR/checks/*.json`（`ok`、`counts`、`issues`），finalize 汇总进 `result.json.verification` 与 `audit.json.self_check`。
-- `kg_build.py` 逐条核对证据引文；`verify_quotes.py` 对 result.json 再核一遍。
-- `references/rubric.md` 是评分表（题面考察点对应到交付物里可核对的文件或字段）；`references/rules.md` 是抽取/对齐/证据锚点的硬规则；`references/schema.md` 是 graph.json/nodes/edges/queries/result.json 的字段字典；`references/evidence.md` 是失败模式与修复对照（数据来自 tests/ 与 sim/runs/）。
-- `examples/` 有最小调用示例（**示例输出仅为说明接口，不是正式案例结果**）。
-
-## 维护
-- 版本见 `SKILL.md` 头部 `metadata.version`；每版改了什么、为什么改见 `CHANGELOG.md`。
-- 问题反馈与改进：在作品仓库提 issue，附上 `result.json.verification` 和 `checks/` 里的报告。
+- 运行环境：Python ≥ 3.8（零第三方硬依赖；存在 `matplotlib`/`graphviz` 时自动增强 PNG 渲染，缺失时无缝降级标准库内置光栅器与纯 Python PDF/SVG）。
+- 边界声明：不联网、不补造未报告数值；遇到扫描版缺失、哈希不符或证据不足时客观保留在 `uncertainty` 与 `source_audit` 中。
