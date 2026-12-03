@@ -1,5 +1,30 @@
 # 更新记录
 
+## 0.3（2026-12-03）
+
+本版只改一类东西：**把流程从“十几条命令的清单”收敛成“两次调用 + 契约优先”**，并让每次运行自动满足体积与不确定项交付要求。
+
+- **新增 `scripts/r10_prepare.py`**：一次调用完成 probe（盘点 + output_contract）→ source_index（PDF/MD/TXT/TeX/JATS/JSON 原文索引）→ section_tree（按论文自身标题的章节树，不套 IMRaD）→ 打印契约字段清单、task.md、章节树和论文全文（带 locator）→ 写好笔记骨架 `parts/00_skeleton.json`（卡片字段含 task.md 点名的维度、按大纲排好的空章节、契约要求的键）。
+  - 为什么：以前执行者要自己按顺序跑 probe、source_index、section_tree 三条命令，还要自己组装骨架；契约字段的填写散落在 SKILL.md 里。题面“对得上”要求骨架与论文节序一致，契约要求每个字段都有人填。
+- **新增 `scripts/r10_finish.py`**：一次调用完成 拼装分块（按文件名顺序、按 sec_id 合并、可反复运行）→ locate_anchors → render_notes → audit_notes → 交付 notes.md / notes.json → 契约字段精简后写进 result.json → finalize（含 verify_quotes）。
+  - 为什么：以前收尾是 5–6 条命令，顺序错了或漏一步就交付不完整；notes.json 内联进 result.json 后体积失控（本地仿真 0.1/0.2 三次运行的 result.json 实测 64.9–97.1 KB，超出 40 KB 门禁，见 references/evidence.md F2）。现在契约字段按级别精简（默认预算 30 KB），完整内容留在 notes.md / notes.json。
+  - 自动汇总 uncertainty：unreported_items、conflicts、卡片 reviewer_notes、读者判断局限自动进 result.json 的 uncertainty（0.2 本地仿真的结果里 3 条读者判断没有进任何“需确认”清单，见 evidence.md F3）。
+  - 状态自动判定：必填契约字段填满且核对通过 = success，材料缺陷不降级；必填缺失 / 主体没写完 = partial；`--draft` 记 partial。
+- **SKILL.md 重写为契约优先**：第一句就是“逐条读 output_contract”，四个核心规则（节序忠实还原、每条结论带逐字锚点、作者自述 ≠ 读者判断、没写就写未报告），Workflow 只有 3 条命令（prepare / 按需 show_units / finish），并瘦身到 6.5 KB 以内；数字核对的经验（拼写数与原文一致、日期按原文写法、节引用写 §3.1）写进 Failure Modes。
+- **新增 references/rules.md（硬规则）、schema.md（字段字典）、evidence.md（失败模式与修复对照）**：README 同步。
+- `render_notes.py` 微调：渲染逻辑抽成 `render()` 供 r10_finish 直接调用（命令行接口不变），并给论文卡片的扩展字段（setting、sample、comparison、metrics、time_window、results 等）补中文表头。
+
+对使用者的影响：
+- 执行者（Agent）按新 SKILL.md 走：一次 prepare、按骨架写分块、一次 finish；不再需要手工跑 common 下的五六个脚本，也不用手工把字段写回 result.json。
+- 契约字段里的笔记路径字段（如 `notes`）由 finish 自动写 `notes.md`，执行者不必再 `result_tool.py set notes`。
+- result.json 变成笔记的精简视图（证据只留 locator + 短引），评审要读全文看 notes.md / notes.json；体积稳定在 40 KB 门禁内（本地干跑实测 31.7 KB）。
+- 版本号保持 0.3.0。
+
+验证（本地，2026-12-03）：
+- `python3 -m unittest tests.test_r10_notes tests.test_r10_flow`：24 个测试全 PASS（1 个跳过：PDF 生成测试需要 PyMuPDF，本机没有）。
+- `python3 tools/build.py r10 --strict`：OK。
+- 本地干跑（/tmp，输入 evals/r10/case1/input）：prepare 一次出契约清单、章节树、骨架；按 expected.md 写分块后 finish 一次完成——audit_notes error 0 / warn 0，75 条证据全部定位（8 条表格行），verify_quotes 138/138，result.json 31.7 KB、status=success、根级含 case_id + 全部契约字段 + status + verification + audit_file；第一稿笔记的 18 条 NUMBER_NOT_IN_ANCHOR 全部按 Failure Modes 的写法修掉（见 evidence.md F4）。
+
 ## 0.2（2026-11-30）
 
 本版只改一类东西：**交付的 notes.md 自己就能逐条核对，并且不丢 task.md 要求的字段**。

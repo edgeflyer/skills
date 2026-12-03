@@ -27,6 +27,9 @@ LABELS = {
     "summary": "本节提要", "main_observation": "主要观察", "observations": "主要观察",
     "transition": "承接", "connection": "承接", "relation_to_adjacent": "承接", "bridge": "承接",
     "link_prev": "承接上节", "link_next": "引出下节",
+    # 论文卡片的常见扩展字段（task.md 要求“场景、比较方案、观测窗口”等时用）
+    "setting": "场景", "sample": "样本", "comparison": "比较方案", "metrics": "指标", "time_window": "观测窗口",
+    "results": "结果", "design": "研究设计", "population": "人群/对象", "intervention": "干预",
     # 条目层
     "scope": "适用范围", "applicability": "适用范围", "limits": "限制", "limitation": "局限",
     "category": "类别", "type": "类型", "source": "来源", "notes": "备注", "impact": "影响",
@@ -247,20 +250,9 @@ def render_table(title, items, columns, known):
     return L + [""]
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--notes", required=True)
-    ap.add_argument("--out", required=True)
-    ap.add_argument("--outline")
-    ap.add_argument("--title", default="")
-    ap.add_argument("--no-index", action="store_true", help="不输出文末证据索引")
-    a = ap.parse_args()
-    if not os.path.isfile(a.notes):
-        ap.error("找不到输入文件 %s" % a.notes)
-    if os.path.abspath(a.out) == os.path.abspath(a.notes):
-        ap.error("--out 不能和 --notes 是同一个文件（会覆盖 notes.json），请写到 notes.md")
-    n = read_notes(a.notes)
-    L = ["# 论文笔记%s" % ("：" + a.title if a.title else ""), ""]
+def render(n, title="", index=True):
+    """notes 字典 → notes.md 的行列表。"""
+    L = ["# 论文笔记%s" % ("：" + title if title else ""), ""]
     card = n.get("paper_card") or {}
     L += ["## 论文卡片", "", "| 字段 | 状态 | 内容 | 出处 |", "|---|---|---|---|"]
     labels = dict(CARD)
@@ -288,14 +280,31 @@ def main():
         L += render_table("知识点", n["knowledge_points"],
                           [("term", "术语"), ("aliases", "别名/缩写"), ("definition", "定义")],
                           {"term", "aliases", "definition"})
-    for key, title in OPTIONAL_SECTIONS.items():
+    for key, heading in OPTIONAL_SECTIONS.items():
         if n.get(key):
-            L += ["## %s" % title, ""] + ["- %s" % item_line(x) for x in n[key]] + [""]
+            L += ["## %s" % heading, ""] + ["- %s" % item_line(x) for x in n[key]] + [""]
     for key, value in n.items():
         if key not in KNOWN_KEYS:
             L += ["## %s" % cell(label(key)), "", *render_value(value), ""]
-    if not a.no_index:
+    if index:
         L += evidence_index(n)
+    return L
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--notes", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--outline")
+    ap.add_argument("--title", default="")
+    ap.add_argument("--no-index", action="store_true", help="不输出文末证据索引")
+    a = ap.parse_args()
+    if not os.path.isfile(a.notes):
+        ap.error("找不到输入文件 %s" % a.notes)
+    if os.path.abspath(a.out) == os.path.abspath(a.notes):
+        ap.error("--out 不能和 --notes 是同一个文件（会覆盖 notes.json），请写到 notes.md")
+    n = read_notes(a.notes)
+    L = render(n, a.title, not a.no_index)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, "w", encoding="utf-8") as f:
         f.write("\n".join(L))
