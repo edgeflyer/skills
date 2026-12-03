@@ -1,0 +1,11 @@
+status=success（契约必填字段已全部填写并通过收尾检查；parse_status=partial（第 4 页），已在 unreadable_regions/uncertainty 说明）
+parse_status=partial；result.json 6.7 KB（数组每项一行）；审计字段在 audit.json
+  required_fields_filled 通过  {}
+  contract_coverage      8/8
+  page_range_valid       通过  {"checked": 48}
+  quotes_verbatim        通过  {"quotes": 4, "not_found": 0, "wrong_locator": 0, "table_row_quotes": 0, "blocks_text_edited": 0}
+  numbers_grounded       通过  {"checked": 1}
+  table_consistency      通过  {"tables": 1, "in_result": 1, "cell_refs": 1}
+  missing_info_declared  通过  {"not_reported_answers": 0, "unreadable_pages": [4]}
+根级 evidence 镜像了 2 条答案证据
+收尾检查全部通过。用两三句话说明交付了什么、哪些页/项需要人工确认。

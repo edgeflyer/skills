@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.4.1（2026-12-03）
+
+- **最小调用示例改成 0.4 的实际流程**：`examples/` 原来演示的是 0.3 的逐条命令（`pdf_layout` → `pdf_tables` → `pdf_audit`），没有 result.json。现在用合成样例 PDF（第 4 页是没有文字层的图像页）、带 `answers` 字段的契约和两道问题，实际跑通 `r01_prepare.py` → 写入预先准备的答案 → `r01_finish.py`；输出里有完整的 result.json（status=success、parse_status=partial、7 项检查全部通过）和两个脚本的 stdout。示例生成器在 result.json 不是 success 或含本机路径时直接报错。
+- **SKILL.md 的 Failure Modes**：“result.json 超过 40 KB”一行补上“长论文里契约要求内联的 blocks 本身就大，不要删改 `blocks[].text`”，和 0.4 收尾脚本的提示一致。
+- 解析脚本和收尾脚本没有改动。
+
 ## 0.4（2026-12-03）
 
 这一版不改解析算法（`pdf_layout.py`、`pdf_tables.py`、`pdf_audit.py`、`render_pages.py` 未动），改的是流程、结果的组织方式和状态判定。

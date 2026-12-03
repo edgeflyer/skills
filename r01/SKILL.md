@@ -2,7 +2,7 @@
 name: literature-pdf-parsing
 description: 科研文献 PDF 解析与有据问答。先逐条读 output_contract 抠出必填字段和要回答的问题，再用一条命令把论文 PDF（单栏/双栏/多栏、跨页续表、公式、扫描页）解析成按原版面顺序、逐字保真的结构：正文区块、章节、表格（多层表头、续表合并、表注）、公式（编号与上下标）、图题注、脚注、参考文献、逐页清单；每个答案附页码和逐字引文，收尾脚本逐条回查引文、数字和表格单元格。用于 PDF 转结构化结果、阅读顺序修复、表格抽取、公式保真、扫描页标注、基于论文原文回答问题。
 metadata:
-  version: "0.4.0"
+  version: "0.4.1"
 ---
 
 # 文献文档解析
@@ -66,7 +66,7 @@ metadata:
 | 表格列错位、续表没合并 | 依据 `pdftotext -bbox-layout -f N -l N` 的词框改 `tables`，保留 `segments` 页码 |
 | 公式上下标丢失 | 用 `text_markup`；没有时对照词框高度，无法还原写进 uncertainty |
 | finish 报 QUOTE_NOT_FOUND / 数字不在 quote 里 | 换成 stdout 给出的原文句子，或改答案；不要删掉证据来“通过” |
-| result.json 超过 40 KB | 精简问答条目的 quote；契约没点名的结构留在交付文件 |
+| result.json 超过 40 KB | 精简问答条目的 quote；契约没点名的结构留在交付文件。长论文里契约要求内联的 `blocks` 本身就大，属正常，不要删改 `blocks[].text` |
 | 时间到 780 秒还没收尾 | 停止扩展，立即运行 `r01_finish.py` |
 
 ## Budget

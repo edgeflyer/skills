@@ -1,0 +1,23 @@
+== 契约字段（output_contract，8 个）：名称 / 类型 / 状态 / 去向 ==
+  case_id          string  已写   example-r01
+  article          string  已写   article.md（Markdown 全文）
+  blocks           array   已写   blocks：13 项（脚本自动，待核对）
+  tables           array   已写   tables：1 项（脚本自动，待核对）
+  page_inventory   array   已写   page_inventory：4 项（脚本自动，待核对）
+  answers          array   待写   需要你按 task.md 写（问答类答案每条附 {page, quote}）
+  status           string  收尾   r01_finish.py 按契约字段判定
+  uncertainty      object  已写   异常页已登记；作答时再补未报告/冲突项
+task.md 点名的文件：article.md（Markdown 已交付为 article.md）
+== 逐页（页 / 印刷页 / 栏 / 文字层 / 覆盖率 / 块数 / 状态） ==
+  1   1      2  有    1.00   8    ok
+  2   2      2  有    1.00   7    ok
+  3   3      1  有    1.14   4    ok
+  4   -      1  无    -      0    no_text_layer_and_no_ocr
+== 异常页（已写入 unreadable_regions 和 uncertainty；这不是 partial 的理由） ==
+  第 4 页 no_text_layer_and_no_ocr → previews/page-004.png
+表 T1 Table 1: Results.：2 数据行 × 3 列，表头 1 层，分段 p3，表注 0 条
+块类型：header_footer 6, title 1, paragraph 4, heading 3, caption 2, reference 2, table 1
+== task.md 里的问题 2 个（骨架 $CASE_WORK_DIR/r01/questions.json，作答后 result_tool.py set <契约字段> --file） ==
+  Q1 What F1 score does model B reach in Table 1?
+  Q2 What is the procedure described in the Methods section used for?
+下一步：按上表补“待写”字段并核对自动字段；只对异常页定向修补；最后 python3 $S/r01_finish.py

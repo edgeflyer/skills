@@ -1,0 +1,57 @@
+{
+ "case_id": "example-r01",
+ "article": "article.md",
+ "blocks": [
+  {"unit_id":"S1-p1-b2","kind":"title","page":1,"bbox":[120,61,336,86],"section":"A Study of Column Order","text":"A Study of Column Order"},
+  {"unit_id":"S1-p1-b3","kind":"paragraph","page":1,"bbox":[50,99,425,126],"section":"A Study of Column Order","text":"Abstract. This paper studies how reading order is recovered from two column layouts and why naive extraction mixes the left and the right columns of a page."},
+  {"unit_id":"S1-p1-b4","kind":"heading","page":1,"bbox":[50,167,130,184],"section":"1 Introduction","text":"1 Introduction","level":1},
+  {"unit_id":"S1-p1-b5","kind":"paragraph","page":1,"bbox":[50,189,227,229],"section":"1 Introduction","text":"LEFTPARA one explains the problem of column order in scientific papers and why it matters for later analysis."},
+  {"unit_id":"S1-p1-b6","kind":"caption","page":1,"bbox":[50,290,181,303],"section":"1 Introduction","text":"Figure 1: A diagram of the setup."},
+  {"unit_id":"S1-p1-b7","kind":"paragraph","page":1,"bbox":[305,169,478,209],"section":"1 Introduction","text":"RIGHTPARA two discusses the experiment results in detail and gives the numbers that later sections rely on."},
+  {"unit_id":"S1-p2-b2","kind":"heading","page":2,"bbox":[50,67,109,84],"section":"2 Methods","text":"2 Methods","level":1},
+  {"unit_id":"S1-p2-b3","kind":"paragraph","page":2,"bbox":[50,89,231,116],"section":"2 Methods","text":"METHODPARA describes the procedure used to build the synthetic corpus."},
+  {"unit_id":"S1-p2-b4","kind":"heading","page":2,"bbox":[305,67,370,84],"section":"References","text":"References","level":1},
+  {"unit_id":"S1-p2-b5","kind":"reference","page":2,"bbox":[305,90,455,103],"section":"References","text":"[1] Smith J. A paper on layouts. 2020."},
+  {"unit_id":"S1-p2-b6","kind":"reference","page":2,"bbox":[305,103,468,116],"section":"References","text":"[2] Doe A. Another paper on order. 2021."},
+  {"unit_id":"S1-p3-b2","kind":"caption","page":3,"bbox":[100,99,175,113],"section":"References","text":"Table 1: Results."},
+  {"unit_id":"S1-p3-b3","kind":"table","page":3,"bbox":[100,120,400,192],"section":"References","text":"Model | Acc | F1\nA | 0.91 | 0.88\nB | 0.85 | 0.80"}
+ ],
+ "tables": [
+  {"table_id":"T1","label":"Table 1","caption":"Table 1: Results.","columns":["Model","Acc","F1"],"header_rows":[["Model","Acc","F1"]],"rows":[["A","0.91","0.88"],["B","0.85","0.80"]],"n_rows":2,"n_cols":3,"notes":[],"segments":[{"segment":1,"page":3,"bbox":[100,120,400,192],"table_unit_id":"S1-p3-b3","caption_unit_id":"S1-p3-b2","caption":"Table 1: Results.","data_rows":[1,2]}],"csv":"tables/T1.csv"}
+ ],
+ "page_inventory": [
+  {"page":1,"printed_page":"1","size":[595,842],"columns":2,"text_layer":true,"ocr":false,"coverage":0.997,"extraction":"ok","n_blocks":8,"block_range":["S1-p1-b1","S1-p1-b8"],"content":["A Study of Column Order（续）","A Study of Column Order","1 Introduction"],"kinds":{"title":1,"paragraph":3,"heading":1,"caption":1},"headers":[{"unit_id":"S1-p1-b1","text":"Journal of Synthetic Tests, Vol. 1","bbox":[50,21,167,32]}],"footers":[{"unit_id":"S1-p1-b8","text":"1","bbox":[290,816,294,827]}],"preview":"previews/page-001.png"},
+  {"page":2,"printed_page":"2","size":[595,842],"columns":2,"text_layer":true,"ocr":false,"coverage":1.0,"extraction":"ok","n_blocks":7,"block_range":["S1-p2-b1","S1-p2-b7"],"content":["2 Methods","References"],"kinds":{"heading":2,"paragraph":1,"reference":2},"headers":[{"unit_id":"S1-p2-b1","text":"Journal of Synthetic Tests, Vol. 1","bbox":[50,21,167,32]}],"footers":[{"unit_id":"S1-p2-b7","text":"2","bbox":[290,816,294,827]}],"preview":"previews/page-002.png"},
+  {"page":3,"printed_page":"3","size":[595,842],"columns":1,"text_layer":true,"ocr":false,"coverage":1.14,"extraction":"ok","n_blocks":4,"block_range":["S1-p3-b1","S1-p3-b4"],"content":["References（续）"],"kinds":{"caption":1,"table":1},"headers":[{"unit_id":"S1-p3-b1","text":"Journal of Synthetic Tests, Vol. 1","bbox":[50,21,167,32]}],"footers":[{"unit_id":"S1-p3-b4","text":"3","bbox":[290,816,294,827]}],"preview":"previews/page-003.png"},
+  {"page":4,"printed_page":null,"size":[595,842],"columns":1,"text_layer":false,"ocr":false,"coverage":null,"extraction":"no_text_layer_and_no_ocr","n_blocks":0,"block_range":null,"content":[],"kinds":{},"headers":[],"footers":[],"preview":"previews/page-004.png"}
+ ],
+ "answers": [
+  {"id":"Q1","question":"What F1 score does model B reach in Table 1?","answer":"0.80","table":"Table 1","row":"B","column":"F1","value":"0.80","evidence":[{"page":3,"unit_id":"S1-p3-b3","quote":"B | 0.85 | 0.80"}]},
+  {"id":"Q2","question":"What is the procedure described in the Methods section used for?","answer":"To build the synthetic corpus.","evidence":[{"page":2,"unit_id":"S1-p2-b3","quote":"METHODPARA describes the procedure used to build the synthetic corpus."}]}
+ ],
+ "status": "success",
+ "uncertainty": {"material_missing":[{"note":"物理第 4 页：整页没有文字层，环境没有可用 OCR；文字未抽取，未凭图推断内容","where":"page 4（见 unreadable_regions）"}]},
+ "status_reason": "契约必填字段已全部填写并通过收尾检查；parse_status=partial（第 4 页），已在 unreadable_regions/uncertainty 说明",
+ "evidence": [
+  {"unit_id":"S1-p3-b3","page":3,"quote":"B | 0.85 | 0.80","for":"$.answers[0].evidence[0]"},
+  {"unit_id":"S1-p2-b3","page":2,"quote":"METHODPARA describes the procedure used to build the synthetic corpus.","for":"$.answers[1].evidence[0]"}
+ ],
+ "parse_status": {"value":"partial","pages_total":4,"pages_with_text":"1-3","pages_ocr":null,"pages_unreadable":"4","backend":"pymupdf","bbox_units":"PDF 点坐标，左上角为原点，[x0, y0, x1, y1]","blocks_scope":"blocks 按阅读顺序，不含页眉页脚（6 块，见 page_inventory 的 headers/footers）"},
+ "unreadable_regions": [
+  {"page":4,"bbox":[0,0,595,842],"reason":"no_text_layer_and_no_ocr","detail":"整页没有文字层，环境没有可用 OCR；文字未抽取，未凭图推断内容","handoff":"按预览人工识读，或在有 tesseract 的环境运行 pdf_layout.py --ocr force --pages 4","preview":"previews/page-004.png"}
+ ],
+ "verification": {
+  "required_fields_filled": {"pass":true},
+  "contract_coverage": "8/8",
+  "pdf_audit": {"pass":true,"warnings":1},
+  "pdf_layout": {"pass":true,"warnings":1},
+  "pdf_tables": {"pass":true},
+  "verify_quotes": {"pass":true},
+  "page_range_valid": {"pass":true,"checked":48},
+  "quotes_verbatim": {"pass":true,"quotes":4,"not_found":0,"wrong_locator":0,"table_row_quotes":0,"blocks_text_edited":0},
+  "numbers_grounded": {"pass":true,"checked":1},
+  "table_consistency": {"pass":true,"tables":1,"in_result":1,"cell_refs":1},
+  "missing_info_declared": {"pass":true,"not_reported_answers":0,"unreadable_pages":[4]}
+ },
+ "audit_file": "audit.json"
+}

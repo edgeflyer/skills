@@ -24,7 +24,7 @@
 
 ## 4. 测试
 
-`tests/test_r01_prepare.py` 24 个测试在 `/usr/bin/python3`（3.9，PyMuPDF 1.26.5）和 `python3.13` 下都通过。复现：
+`tests/test_r01_prepare.py` 25 个测试在 `/usr/bin/python3`（3.9，PyMuPDF 1.26.5）和 `python3.13` 下都通过；连同版面、段落、表格、图表文字、连字符等既有测试共 103 个，两个版本都通过。`examples/` 是用合成样例 PDF 实际跑通 prepare → 作答 → finish 的结果（status=success，7 项检查全过）。复现：
 
 ```bash
 python3 -m unittest tests.test_r01_prepare -v
