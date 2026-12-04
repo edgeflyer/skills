@@ -207,7 +207,7 @@ def page_fields(value, path=()):
             yield from page_fields(item, path + (index,))
 
 
-def index_records(rows, identifier, issues, paged=False):
+def index_records(rows, identifier, issues, paged=False, preserved_row_ids=None):
     index = {}
     for row in rows:
         key = row.get(identifier)
@@ -219,9 +219,10 @@ def index_records(rows, identifier, issues, paged=False):
             issue(issues, "error", code, "{} 重复".format(identifier), where)
         else:
             index[key] = row
-        for path in ([] if paged else page_fields(row)):
-            issue(issues, "error", "PAGE_FIELD_FORBIDDEN", "非分页语料不能使用非空页码",
-                  dict(where, field=list(path)))
+        if not paged and not (preserved_row_ids and isinstance(key, str) and key in preserved_row_ids):
+            for path in page_fields(row):
+                issue(issues, "error", "PAGE_FIELD_FORBIDDEN", "非分页语料不能使用非空页码",
+                      dict(where, field=list(path)))
     return index
 
 
@@ -254,9 +255,16 @@ def index_units(path):
 
 def evidence_key(item):
     if not isinstance(item, dict):
-        return json.dumps(item, ensure_ascii=False, sort_keys=True)
-    return (item.get("source_id"), item.get("paragraph_id"), item.get("unit_id"),
-            item.get("page"), normalize(item.get("quote") or ""))
+        return ("raw", json.dumps(item, ensure_ascii=False, sort_keys=True, default=str))
+    q = item.get("quote")
+    q_norm = normalize(q) if isinstance(q, str) else str(q)
+    return (
+        item.get("source_id") if isinstance(item.get("source_id"), str) else str(item.get("source_id")),
+        item.get("paragraph_id") if isinstance(item.get("paragraph_id"), str) else str(item.get("paragraph_id")),
+        item.get("unit_id") if isinstance(item.get("unit_id"), str) else str(item.get("unit_id")),
+        item.get("page") if isinstance(item.get("page"), (int, str, type(None))) else str(item.get("page")),
+        q_norm,
+    )
 
 
 def merge_evidence_lists(old_ev, new_ev):
@@ -280,7 +288,7 @@ def quote_matches_candidates(quote, candidates):
     return False
 
 
-def check_evidence(row, where, required, units, counts, issues, preserved_sources=None):
+def check_evidence(row, where, required, units, counts, issues, preserved_ev_keys=None):
     evidence = row.get("evidence")
     matched_sources = set()
     if required and (not isinstance(evidence, list) or not evidence):
@@ -301,17 +309,17 @@ def check_evidence(row, where, required, units, counts, issues, preserved_source
             what = "边" if "edge_id" in where else "节点"
             issue(issues, "error", "SOURCE_MISMATCH",
                   "{}与证据的 source_id 不一致（实例只能引自己那篇）".format(what), location)
-        if preserved_sources is not None and nonempty_text(source) and source in preserved_sources:
-            if nonempty_text(quote):
-                counts["quotes_matched"] += 1
-                counts["base_preserved_evidence"] = counts.get("base_preserved_evidence", 0) + 1
+        if preserved_ev_keys is not None and evidence_key(item) in preserved_ev_keys and nonempty_text(quote):
+            counts["quotes_matched"] += 1
+            counts["base_preserved_evidence"] = counts.get("base_preserved_evidence", 0) + 1
+            if nonempty_text(source):
                 matched_sources.add(source)
-                continue
+            continue
         candidates = units.get((source, paragraph), ()) if (nonempty_text(source) and nonempty_text(paragraph)) else ()
         if not candidates:
             issue(issues, "error", "LOCATOR_NOT_FOUND", "未找到证据对应的来源和段落", location)
         elif not isinstance(quote, str) or not quote_matches_candidates(quote, candidates):
-            snippet, sim = closest_match(quote or "", candidates)
+            snippet, sim = closest_match(quote if isinstance(quote, str) else "", candidates)
             loc_with_hint = dict(location)
             if snippet is not None:
                 loc_with_hint["closest_snippet"] = snippet
@@ -344,10 +352,16 @@ def alignment_pairs(alignment, index, issues):
             issue(issues, "error", "BAD_ALIGNMENT", "对齐记录需要 JSON 对象", {"alignment_index": position})
             continue
         target = record.get("into")
+        if target is not None and not isinstance(target, str):
+            issue(issues, "error", "BAD_ALIGNMENT", "对齐记录 into 必须是字符串或 null", {"alignment_index": position})
+            continue
         where = {"node_id": target, "alignment_index": position}
         check_enums(record, {"decision": ("merge", "not_merge")}, where, issues)
         if record.get("decision") == "merge" and not nonempty_text(record.get("basis")):
             issue(issues, "error", "ALIGNMENT_NO_BASIS", "合并决定缺少依据", where)
+        if "nodes" in record and not isinstance(record.get("nodes"), list):
+            issue(issues, "error", "BAD_ALIGNMENT", "对齐记录 nodes 必须是数组", where)
+            continue
         members = record.get("nodes") if isinstance(record.get("nodes"), list) else []
         identifiers = [item for item in members if nonempty_text(item)]
         if nonempty_text(target):
@@ -366,7 +380,7 @@ def alignment_pairs(alignment, index, issues):
     return pairs
 
 
-def check_nodes(nodes, index, edge_index, alignment, units, counts, issues, preserved_sources=None):
+def check_nodes(nodes, index, edge_index, alignment, units, counts, issues, preserved_ev_keys=None):
     supported_concepts = set()
     derived = []
     duplicates = defaultdict(list)
@@ -380,7 +394,7 @@ def check_nodes(nodes, index, edge_index, alignment, units, counts, issues, pres
             issue(issues, "warn", "CUSTOM_NODE_TYPE",
                   "type={} 不在默认推荐词表内，已保留".format(node_type), where)
         check_enums(node, {"scope": ("instance", "concept")}, where, issues)
-        check_evidence(node, where, scope == "instance", units, counts, issues, preserved_sources=preserved_sources)
+        check_evidence(node, where, scope == "instance", units, counts, issues, preserved_ev_keys=preserved_ev_keys)
         if scope == "instance" and not nonempty_text(source):
             issue(issues, "error", "FIELD_MISSING", "instance 节点缺少 source_id", where)
         if scope == "concept" and source is not None:
@@ -420,7 +434,7 @@ def check_nodes(nodes, index, edge_index, alignment, units, counts, issues, pres
     return derived
 
 
-def check_edges(edges, index, units, counts, issues, preserved_sources=None):
+def check_edges(edges, index, units, counts, issues, preserved_ev_keys=None):
     for edge in edges:
         where = {"edge_id": edge.get("edge_id")}
         relation = edge.get("relation")
@@ -430,8 +444,8 @@ def check_edges(edges, index, units, counts, issues, preserved_sources=None):
             if relation not in RELATIONS:
                 issue(issues, "warn", "CUSTOM_RELATION",
                       "relation={} 不在默认推荐词表内，已保留".format(relation), where)
-            if len(relation.strip()) > 40 or len(relation.strip().split()) > 4:
-                issue(issues, "warn", "OVERLONG_RELATION",
+            if len(relation.strip()) > 40 or len(relation.strip().replace("_", " ").split()) > 4:
+                issue(issues, "warn", "OVERLONG_PREDICATE",
                       "谓词过长（建议改为简短规范 snake_case）：{}".format(relation[:60]), where)
 
         if edge.get("polarity") is None:
@@ -445,11 +459,12 @@ def check_edges(edges, index, units, counts, issues, preserved_sources=None):
             issue(issues, "warn", "CUSTOM_EVIDENCE_STRENGTH",
                   "evidence_strength={} 已保留".format(edge.get("evidence_strength")), where)
 
-        if relation in COMPARISON_RELATIONS and not edge.get("conditions"):
+        conds = edge.get("conditions")
+        if relation in COMPARISON_RELATIONS and not (isinstance(conds, dict) and conds):
             issue(issues, "warn", "COMPARISON_NO_CONDITIONS",
-                  "比较/冲突边 {} 缺少 conditions 限定条件".format(relation), where)
+                  "比较/冲突边 {} 缺少非空对象型 conditions 限定条件".format(relation), where)
 
-        matched_sources = check_evidence(edge, where, True, units, counts, issues, preserved_sources=preserved_sources)
+        matched_sources = check_evidence(edge, where, True, units, counts, issues, preserved_ev_keys=preserved_ev_keys)
         source = edge.get("source_id")
         if source is None and relation in CROSS_SOURCE_RELATIONS:
             if isinstance(edge.get("evidence"), list) and edge["evidence"] and len(matched_sources) < 2:
@@ -481,6 +496,8 @@ def check_edges(edges, index, units, counts, issues, preserved_sources=None):
 
 
 def merge_incremental(base, new_sources, new_nodes, new_edges, new_alignment, issues):
+    if not isinstance(base, dict):
+        raise ValueError("--base-graph 顶层必须是 JSON 对象")
     merged_sources, seen_src = [], set()
     for src in list(base.get("sources") or []) + list(new_sources or []):
         if isinstance(src, dict):
@@ -495,13 +512,22 @@ def merge_incremental(base, new_sources, new_nodes, new_edges, new_alignment, is
     base_edges = [dict(e) for e in (base.get("edges") or []) if isinstance(e, dict) and not e.get("derived")]
     base_align = list(base.get("alignment") or [])
 
+    preserved_ev_keys = set()
+    preserved_row_ids = set()
+    for row in base_nodes + base_edges:
+        rid = row.get("node_id") or row.get("edge_id")
+        if nonempty_text(rid):
+            preserved_row_ids.add(rid)
+        if isinstance(row.get("evidence"), list):
+            for ev_item in row["evidence"]:
+                preserved_ev_keys.add(evidence_key(ev_item))
+
     node_map, merged_nodes = {}, []
     for n in base_nodes:
         nid = n.get("node_id")
         if nonempty_text(nid) and nid not in node_map:
             node_map[nid] = n
             merged_nodes.append(n)
-    base_node_sources = {n.get("source_id") for n in base_nodes if nonempty_text(n.get("source_id"))}
 
     added_nodes, updated_nodes = [], []
     for n in new_nodes:
@@ -512,9 +538,12 @@ def merge_incremental(base, new_sources, new_nodes, new_edges, new_alignment, is
                 issue(issues, "error", "INCREMENTAL_NODE_CONFLICT",
                       "增量更新节点 {} 与底图 scope/source_id 冲突".format(nid), {"node_id": nid})
                 continue
-            cur["aliases"] = list(dict.fromkeys(list(cur.get("aliases") or []) + list(n.get("aliases") or [])))
-            attrs = dict(cur.get("attributes") or {})
-            attrs.update(n.get("attributes") or {})
+            cur_aliases = cur.get("aliases") if isinstance(cur.get("aliases"), list) else []
+            new_aliases = n.get("aliases") if isinstance(n.get("aliases"), list) else []
+            cur["aliases"] = list(dict.fromkeys([str(x) for x in cur_aliases + new_aliases if x is not None]))
+            attrs = dict(cur.get("attributes")) if isinstance(cur.get("attributes"), dict) else {}
+            if isinstance(n.get("attributes"), dict):
+                attrs.update(n["attributes"])
             cur["attributes"] = attrs
             cur["evidence"] = merge_evidence_lists(cur.get("evidence"), n.get("evidence"))
             if cur.get("instance_of") is None and n.get("instance_of") is not None:
@@ -532,7 +561,6 @@ def merge_incremental(base, new_sources, new_nodes, new_edges, new_alignment, is
         if nonempty_text(eid) and eid not in edge_map:
             edge_map[eid] = e
             merged_edges.append(e)
-    base_edge_sources = {e.get("source_id") for e in base_edges if nonempty_text(e.get("source_id"))}
 
     added_edges, updated_edges = [], []
     for e in new_edges:
@@ -540,12 +568,15 @@ def merge_incremental(base, new_sources, new_nodes, new_edges, new_alignment, is
         if nonempty_text(eid) and eid in edge_map:
             cur = edge_map[eid]
             if (cur.get("head") != e.get("head") or cur.get("tail") != e.get("tail")
-                    or cur.get("relation") != e.get("relation")):
+                    or cur.get("relation") != e.get("relation")
+                    or cur.get("source_id") != e.get("source_id")
+                    or (e.get("polarity") is not None and cur.get("polarity") not in (None, e.get("polarity")))):
                 issue(issues, "error", "INCREMENTAL_EDGE_CONFLICT",
-                      "增量更新边 {} 与底图 head/tail/relation 冲突".format(eid), {"edge_id": eid})
+                      "增量更新边 {} 与底图 head/tail/relation/source_id/polarity 冲突".format(eid), {"edge_id": eid})
                 continue
-            conds = dict(cur.get("conditions") or {})
-            conds.update(e.get("conditions") or {})
+            conds = dict(cur.get("conditions")) if isinstance(cur.get("conditions"), dict) else {}
+            if isinstance(e.get("conditions"), dict):
+                conds.update(e["conditions"])
             cur["conditions"] = conds
             cur["evidence"] = merge_evidence_lists(cur.get("evidence"), e.get("evidence"))
             updated_edges.append(eid)
@@ -556,14 +587,16 @@ def merge_incremental(base, new_sources, new_nodes, new_edges, new_alignment, is
             merged_edges.append(e)
 
     merged_align = list(base_align)
-    seen_align = {(a.get("decision"), tuple(a.get("nodes") or []), a.get("into"))
-                  for a in base_align if isinstance(a, dict)}
+    seen_align = {
+        (a.get("decision"), tuple(str(x) for x in (a.get("nodes") or [])) if isinstance(a.get("nodes"), list) else (), a.get("into"))
+        for a in base_align if isinstance(a, dict)
+    }
     added_align = 0
     for a in new_alignment:
         if not isinstance(a, dict):
             merged_align.append(a)
             continue
-        key = (a.get("decision"), tuple(a.get("nodes") or []), a.get("into"))
+        key = (a.get("decision"), tuple(str(x) for x in (a.get("nodes") or [])) if isinstance(a.get("nodes"), list) else (), a.get("into"))
         if key not in seen_align:
             seen_align.add(key)
             merged_align.append(a)
@@ -591,7 +624,7 @@ def merge_incremental(base, new_sources, new_nodes, new_edges, new_alignment, is
             "added_alignments": added_align, "new_conflicts": new_conflicts,
         }],
     }
-    return merged_sources, merged_nodes, merged_edges, merged_align, changes, (base_node_sources | base_edge_sources)
+    return merged_sources, merged_nodes, merged_edges, merged_align, changes, preserved_ev_keys, preserved_row_ids
 
 
 # ---------- export & visualization ----------
@@ -1165,29 +1198,37 @@ def build(args):
     issues = []
     nodes = read_jsonl_lenient(args.nodes, issues)
     edges = read_jsonl_lenient(args.edges, issues)
-    sources = json.loads(read_text(args.sources))
+    raw_sources = json.loads(strip_code_fences(read_text(args.sources)))
+    if isinstance(raw_sources, dict) and isinstance(raw_sources.get("sources"), list):
+        sources = raw_sources["sources"]
+    elif isinstance(raw_sources, list):
+        sources = raw_sources
+    else:
+        raise ValueError("sources.json 必须是数组或含 sources 列表的对象")
     if args.alignment and args.alignment.exists():
-        alignment = json.loads(read_text(args.alignment) or "[]")
+        alignment = json.loads(strip_code_fences(read_text(args.alignment)) or "[]")
     else:
         alignment = []
 
     incremental_changes = None
-    preserved_sources = None
-    if args.base_graph and args.base_graph.exists():
+    preserved_ev_keys = None
+    preserved_row_ids = None
+    if args.base_graph is not None:
+        if not args.base_graph.is_file():
+            raise ValueError("--base-graph 文件不存在：{}".format(args.base_graph))
         base = json.loads(read_text(args.base_graph))
-        sources, nodes, edges, alignment, incremental_changes, base_sources = merge_incremental(
+        sources, nodes, edges, alignment, incremental_changes, preserved_ev_keys, preserved_row_ids = merge_incremental(
             base, sources, nodes, edges, alignment, issues
         )
         incremental_changes["base_graph"] = str(args.base_graph)
-        preserved_sources = base_sources - (units.sources or set())
 
     counts = {"nodes": len(nodes), "edges": len(edges), "evidence": 0,
               "quotes_matched": 0, "quotes_unmatched": 0, "cross_source_edges": 0}
-    index = index_records(nodes, "node_id", issues, units.paged)
-    edge_index = index_records(edges, "edge_id", issues, units.paged)
+    index = index_records(nodes, "node_id", issues, units.paged, preserved_row_ids=preserved_row_ids)
+    edge_index = index_records(edges, "edge_id", issues, units.paged, preserved_row_ids=preserved_row_ids)
     pairs = alignment_pairs(alignment, index, issues)
-    derived = check_nodes(nodes, index, edge_index, pairs, units, counts, issues, preserved_sources=preserved_sources)
-    check_edges(edges, index, units, counts, issues, preserved_sources=preserved_sources)
+    derived = check_nodes(nodes, index, edge_index, pairs, units, counts, issues, preserved_ev_keys=preserved_ev_keys)
+    check_edges(edges, index, units, counts, issues, preserved_ev_keys=preserved_ev_keys)
     edges.extend(derived)
     stats = {"nodes": len(nodes), "edges": len(edges), "by_type": frequencies(nodes, "type"),
              "by_relation": frequencies(edges, "relation"), "by_source": frequencies(nodes, "source_id")}
@@ -1197,13 +1238,16 @@ def build(args):
         graph_obj["incremental_changes"] = incremental_changes
         counts["added_nodes"] = len(incremental_changes["added_nodes"])
         counts["added_edges"] = len(incremental_changes["added_edges"])
-    write_json(args.out, graph_obj)
     ok = report_check("kg_build", args.report, counts, issues)
+    if not ok:
+        print("kg_build: 存在构建错误，未覆盖 {}".format(args.out), file=sys.stderr)
+        return 1
+    write_json(args.out, graph_obj)
     print("图谱 {}".format(args.out))
     if args.export_dir is not None:
         exported = export_graph(graph_obj, args.export_dir)
         print("导出 {} 个文件至 {}".format(len(exported), args.export_dir))
-    return 0 if ok else 0
+    return 0
 
 
 def main():
@@ -1219,6 +1263,8 @@ def main():
         work_env = os.getenv("CASE_WORK_DIR")
         base_dir = Path(work_env) if work_env else args.nodes.resolve().parent
         args.report = base_dir / "checks" / "kg_build.json"
+    if args.out.name == "result.json" or args.report.name == "result.json":
+        parser.error("--out 与 --report 均不得指向 result.json（result.json 由模型按 output_contract 自主写入）")
     if args.out.resolve() == args.report.resolve():
         parser.error("--out 和 --report 路径必须不同")
     try:

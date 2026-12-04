@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Read-only corpus ingestion, provenance audit, contract parsing, and unit reader for r15 v2.
+"""Read-only corpus ingestion, provenance audit, contract parsing, and unit reader for r15 v2.1.
 
 Strictly read-only on --input and NEVER touches --output / result.json.
 Writes working artifacts ONLY into --work ($CASE_WORK_DIR or /app/work):
-  ingest_meta.json, units.jsonl, sources.json, source_audit.json, corpus_map.json
+  ingest_meta.json, contract_summary.json, units.jsonl, sources.json,
+  source_audit.json, corpus_map.json, clean_corpus.md, tables_and_metrics.md
 
 Two modes:
   1. Ingest (default): python3 kg_ingest.py [--input /input] [--work /app/work] [--task-chars 8000]
@@ -14,7 +15,10 @@ Two modes:
 
 import argparse
 from collections import defaultdict
+import csv
 import hashlib
+from html.parser import HTMLParser
+import io
 import json
 import os
 from pathlib import Path
@@ -25,6 +29,7 @@ import sys
 import tempfile
 import unicodedata
 import xml.etree.ElementTree as ET
+import zipfile
 
 
 SOURCE_IDS = ("source_id", "id", "key", "role")
@@ -48,7 +53,10 @@ FILE_KEYS = (
 )
 TRANSLATION = str.maketrans("‘’“”‐‑‒–—−", "''\"\"------")
 SUFFIX_FORMATS = {".json": "json", ".xml": "xml", ".nxml": "xml", ".jats": "xml"}
-UNSTRUCTURED_EXT = {".pdf", ".md", ".markdown", ".txt", ".html", ".htm", ".tex"}
+UNSTRUCTURED_EXT = {
+    ".pdf", ".md", ".markdown", ".txt", ".html", ".htm", ".tex",
+    ".csv", ".tsv", ".docx", ".jsonl", ".ndjson",
+}
 SKIP_FILES = {"case.json", "task.md", "TASK.md", "instructions.md", "resources.yaml", "resources.yml"}
 
 CONTRACT_META_KEYS = {
@@ -56,7 +64,7 @@ CONTRACT_META_KEYS = {
     "examples", "example", "default", "type", "additionalProperties",
     "additional_properties", "$schema", "$ref", "$id", "$defs", "definitions",
     "version", "notes", "note", "strict", "allows_extra", "allow_extra",
-    "encoding", "mime_type",
+    "encoding", "mime_type", "enum", "const", "items", "minItems", "maxItems",
 }
 CONTRACT_WRAPPER_KEYS = ("schema", "json_schema", "result_schema")
 CONTRACT_FIELD_MAP_KEYS = ("direct_fields", "output_fields", "fields", "required_fields", "required", "outputs", "keys")
@@ -145,7 +153,8 @@ def file_format(path):
     if suffix in SUFFIX_FORMATS:
         return SUFFIX_FORMATS[suffix]
     if suffix in (".pdf", ".png", ".jpg", ".jpeg", ".gif", ".tif", ".tiff", ".svg",
-                  ".zip", ".gz", ".tar", ".csv", ".tsv", ".bib", ".ris", ".py", ".sh", ".docx", ".doc"):
+                  ".zip", ".gz", ".tar", ".csv", ".tsv", ".bib", ".ris", ".py", ".sh",
+                  ".docx", ".doc", ".jsonl", ".ndjson"):
         return None
     try:
         with path.open("rb") as handle:
@@ -196,6 +205,77 @@ def guess_type(desc):
     return None
 
 
+def _normalize_schema_type(t):
+    if isinstance(t, list):
+        non_null = [str(x) for x in t if x is not None and x != "null"]
+        if not non_null:
+            return None
+        return non_null[0] if len(non_null) == 1 else non_null
+    if isinstance(t, str) and t.strip():
+        return t.strip()
+    return None
+
+
+def _extract_enum(spec):
+    if not isinstance(spec, dict):
+        return None
+    if isinstance(spec.get("enum"), list) and spec["enum"]:
+        return list(spec["enum"])
+    if "const" in spec:
+        return [spec["const"]]
+    return None
+
+
+def _extract_nested_schema(spec):
+    if not isinstance(spec, dict):
+        return None, True
+    props_dict = None
+    req_set = set()
+    allows_extra = _extract_allows_extra(spec)
+    sources = [spec]
+    for wkey in CONTRACT_WRAPPER_KEYS:
+        if isinstance(spec.get(wkey), dict):
+            sources.append(spec[wkey])
+            allows_extra = allows_extra and _extract_allows_extra(spec[wkey])
+    if isinstance(spec.get("allOf"), list):
+        for sub in spec["allOf"]:
+            if isinstance(sub, dict):
+                sources.append(sub)
+                allows_extra = allows_extra and _extract_allows_extra(sub)
+    nested = {}
+    for src in sources:
+        has_req = isinstance(src.get("required"), list) and all(isinstance(x, str) for x in src["required"])
+        local_req = set(src["required"]) if has_req else set()
+        if has_req:
+            req_set.update(local_req)
+        props = src.get("properties")
+        if isinstance(props, dict):
+            props_dict = True
+            for cname, cspec in props.items():
+                ctype = _normalize_schema_type(cspec.get("type") if isinstance(cspec, dict) else None) or guess_type(cspec)
+                cenum = _extract_enum(cspec)
+                creq = (cname in local_req) if has_req else True
+                if cname in nested:
+                    if not nested[cname].get("type") and ctype:
+                        nested[cname]["type"] = ctype
+                    if not nested[cname].get("enum") and cenum:
+                        nested[cname]["enum"] = cenum
+                    nested[cname]["required"] = nested[cname]["required"] or creq
+                else:
+                    entry = {"type": ctype, "required": creq}
+                    if cenum is not None:
+                        entry["enum"] = cenum
+                    nested[cname] = entry
+    if not props_dict and not req_set:
+        return None, allows_extra
+    for rname in req_set:
+        if rname not in nested:
+            nested[rname] = {"type": None, "required": True}
+        else:
+            nested[rname]["required"] = True
+    return nested or None, allows_extra
+
+
 def _merge_field(by_name, order, item, force_required=None):
     name = str(item.get("name") or "").strip()
     if not name:
@@ -205,20 +285,43 @@ def _merge_field(by_name, order, item, force_required=None):
         req = True
     elif force_required is False:
         req = False
+    depth = item.get("depth")
+    if not isinstance(depth, int):
+        depth = 1 if "." not in name else name.count(".") + 1
     if name not in by_name:
-        by_name[name] = {
+        rec = {
             "name": name,
             "type": item.get("type"),
             "required": req,
+            "depth": depth,
             "description": item.get("description") or "",
         }
+        if item.get("enum") is not None:
+            rec["enum"] = list(item["enum"])
+        if item.get("nested_properties") is not None:
+            rec["nested_properties"] = item["nested_properties"]
+            rec["nested_allows_extra"] = item.get("nested_allows_extra", True)
+        by_name[name] = rec
         order.append(name)
         return
     cur = by_name[name]
     if not cur.get("type") and item.get("type"):
         cur["type"] = item["type"]
+    elif cur.get("type") and item.get("type") and cur["type"] != item["type"]:
+        a = cur["type"] if isinstance(cur["type"], list) else [cur["type"]]
+        b = item["type"] if isinstance(item["type"], list) else [item["type"]]
+        merged_t = list(dict.fromkeys(a + b))
+        cur["type"] = merged_t[0] if len(merged_t) == 1 else merged_t
     if not cur.get("description") and item.get("description"):
         cur["description"] = item["description"]
+    if item.get("enum") and not cur.get("enum"):
+        cur["enum"] = list(item["enum"])
+    if item.get("nested_properties"):
+        existing_np = cur.setdefault("nested_properties", {})
+        for ck, cv in item["nested_properties"].items():
+            existing_np.setdefault(ck, cv)
+        if "nested_allows_extra" in item:
+            cur["nested_allows_extra"] = cur.get("nested_allows_extra", True) and item["nested_allows_extra"]
     if force_required is True:
         cur["required"] = True
     elif force_required is None and req:
@@ -235,16 +338,22 @@ def _extract_allows_extra(raw):
     return True
 
 
-def interpret_contract(raw):
+def interpret_contract(raw, *, in_field_map=False):
     fields, allows_extra, schema = [], True, None
     if isinstance(raw, str):
         try:
-            return interpret_contract(json.loads(raw))
+            return interpret_contract(json.loads(raw), in_field_map=in_field_map)
         except Exception:
             names = re.findall(r"`([A-Za-z_][A-Za-z0-9_.]*)`", raw) or re.findall(
-                r"^\s*[-*]\s*([A-Za-z_][A-Za-z0-9_]*)\s*[:：]", raw, re.M)
+                r"^\s*[-*]\s*([A-Za-z_][A-Za-z0-9_.]*)\s*[:：]", raw, re.M)
             for n in dict.fromkeys(names):
-                fields.append({"name": n, "type": None, "required": True, "description": ""})
+                fields.append({
+                    "name": n,
+                    "type": None,
+                    "required": True,
+                    "depth": 1 if "." not in n else n.count(".") + 1,
+                    "description": "",
+                })
             return fields, allows_extra, schema
     if isinstance(raw, list):
         by_name, order = {}, []
@@ -254,10 +363,14 @@ def interpret_contract(raw):
             elif isinstance(x, dict):
                 n = x.get("name") or x.get("field") or x.get("key") or x.get("id")
                 if n:
+                    nested_props, nested_extra = _extract_nested_schema(x)
                     _merge_field(by_name, order, {
                         "name": str(n),
-                        "type": x.get("type") or guess_type(x),
+                        "type": _normalize_schema_type(x.get("type")) or guess_type(x),
                         "required": x.get("required", True) is not False,
+                        "enum": _extract_enum(x),
+                        "nested_properties": nested_props,
+                        "nested_allows_extra": nested_extra,
                         "description": x.get("description") or x.get("desc") or "",
                     })
                 elif any(k in x for k in ("properties", "allOf") + CONTRACT_WRAPPER_KEYS + CONTRACT_FIELD_MAP_KEYS):
@@ -270,11 +383,13 @@ def interpret_contract(raw):
     if isinstance(raw, dict):
         allows_extra = _extract_allows_extra(raw)
         has_structured = (
-            ("properties" in raw and isinstance(raw["properties"], dict))
-            or ("allOf" in raw and isinstance(raw["allOf"], list))
-            or any(k in raw and isinstance(raw[k], (dict, list, str)) for k in CONTRACT_WRAPPER_KEYS)
-            or any(k in raw and isinstance(raw[k], (dict, list, str)) for k in CONTRACT_FIELD_MAP_KEYS)
-            or ("optional_fields" in raw and isinstance(raw["optional_fields"], (dict, list, str)))
+            not in_field_map and (
+                ("properties" in raw and isinstance(raw["properties"], dict))
+                or ("allOf" in raw and isinstance(raw["allOf"], list))
+                or any(k in raw and isinstance(raw[k], (dict, list, str)) for k in CONTRACT_WRAPPER_KEYS)
+                or any(k in raw and isinstance(raw[k], (dict, list, str)) for k in CONTRACT_FIELD_MAP_KEYS)
+                or ("optional_fields" in raw and isinstance(raw["optional_fields"], (dict, list, str)))
+            )
         )
         if has_structured:
             by_name, order = {}, []
@@ -293,39 +408,40 @@ def interpret_contract(raw):
                     for item in sub_f:
                         _merge_field(by_name, order, item)
             has_props = "properties" in raw and isinstance(raw["properties"], dict)
+            has_explicit_req = isinstance(raw.get("required"), list) and all(
+                isinstance(x, str) for x in raw["required"]
+            )
             if has_props:
                 schema = raw
-                req = set(raw["required"]) if isinstance(raw.get("required"), list) and all(
-                    isinstance(x, str) for x in raw["required"]
-                ) else set()
+                req = set(raw["required"]) if has_explicit_req else set()
                 for n, spec in raw["properties"].items():
-                    t = spec.get("type") if isinstance(spec, dict) else None
-                    if isinstance(t, list):
-                        t = next((x for x in t if x != "null"), None)
+                    t = _normalize_schema_type(spec.get("type") if isinstance(spec, dict) else None)
+                    nested_props, nested_extra = _extract_nested_schema(spec)
                     _merge_field(by_name, order, {
                         "name": str(n),
                         "type": t or guess_type(spec),
-                        "required": (n in req) if req else True,
+                        "required": (n in req) if has_explicit_req else True,
+                        "enum": _extract_enum(spec),
+                        "nested_properties": nested_props,
+                        "nested_allows_extra": nested_extra,
                         "description": (spec.get("description") if isinstance(spec, dict) else "") or "",
                     })
             for key in CONTRACT_FIELD_MAP_KEYS:
                 if key not in raw or not isinstance(raw[key], (list, dict, str)):
                     continue
-                if key == "required" and has_props and isinstance(raw[key], list) and all(
-                    isinstance(x, str) for x in raw[key]
-                ):
+                if key == "required" and has_props and has_explicit_req:
                     for name in raw[key]:
                         _merge_field(by_name, order, {"name": name, "type": None, "required": True, "description": ""},
                                      force_required=True)
                     continue
-                sub_f, sub_a, sub_s = interpret_contract(raw[key])
+                sub_f, sub_a, sub_s = interpret_contract(raw[key], in_field_map=isinstance(raw[key], dict))
                 allows_extra = allows_extra and sub_a
                 schema = schema or sub_s
                 force = True if key in ("required_fields", "required") else None
                 for item in sub_f:
                     _merge_field(by_name, order, item, force_required=force)
             if "optional_fields" in raw and isinstance(raw["optional_fields"], (list, dict, str)):
-                sub_f, sub_a, _ = interpret_contract(raw["optional_fields"])
+                sub_f, sub_a, _ = interpret_contract(raw["optional_fields"], in_field_map=isinstance(raw["optional_fields"], dict))
                 allows_extra = allows_extra and sub_a
                 for item in sub_f:
                     _merge_field(by_name, order, item, force_required=False)
@@ -333,15 +449,26 @@ def interpret_contract(raw):
 
         for n, spec in raw.items():
             name = str(n)
-            if name in CONTRACT_META_KEYS or name.startswith("$"):
+            if name.startswith("$") or (not in_field_map and name in CONTRACT_META_KEYS):
                 continue
-            fields.append({
+            if in_field_map and name in CONTRACT_META_KEYS and not isinstance(spec, dict):
+                continue
+            nested_props, nested_extra = _extract_nested_schema(spec)
+            frec = {
                 "name": name,
-                "type": (spec.get("type") if isinstance(spec, dict) else None) or guess_type(spec),
-                "required": True,
+                "type": (_normalize_schema_type(spec.get("type")) if isinstance(spec, dict) else None) or guess_type(spec),
+                "required": (spec.get("required", True) is not False) if isinstance(spec, dict) else True,
+                "depth": 1 if "." not in name else name.count(".") + 1,
                 "description": spec if isinstance(spec, str) else
                 (spec.get("description", "") if isinstance(spec, dict) else ""),
-            })
+            }
+            enum_vals = _extract_enum(spec)
+            if enum_vals is not None:
+                frec["enum"] = enum_vals
+            if nested_props is not None:
+                frec["nested_properties"] = nested_props
+                frec["nested_allows_extra"] = nested_extra
+            fields.append(frec)
     return fields, allows_extra, schema
 
 
@@ -359,9 +486,10 @@ def contract_from(case, task_md):
             if m:
                 raw, where = m.group(1), "task.md"
     if raw is None:
-        return {"found": False, "where": None, "fields": [], "allows_extra": True}
+        return {"found": False, "where": None, "fields": [], "allows_extra": True, "status_enum": None}
     fields, allows_extra, _ = interpret_contract(raw)
-    return {"found": True, "where": where, "fields": fields, "allows_extra": allows_extra}
+    status_enum = next((f.get("enum") for f in fields if f.get("name") == "status" and isinstance(f.get("enum"), list)), None)
+    return {"found": True, "where": where, "fields": fields, "allows_extra": allows_extra, "status_enum": status_enum}
 
 
 def case_id_from(case, task_md):
@@ -564,6 +692,79 @@ def xml_document(file):
     return list(xml_paragraphs(root)), doi or None
 
 
+def _table_rows_to_markdown(rows, caption=None, footnotes=None):
+    clean_rows = [[" ".join(str(cell or "").split()).replace("|", "\\|") for cell in row] for row in rows if any(str(c or "").strip() for c in row)]
+    if not clean_rows:
+        return ""
+    ncols = max(len(r) for r in clean_rows)
+    padded = [r + [""] * (ncols - len(r)) for r in clean_rows]
+    lines = []
+    if caption:
+        lines.append(caption.strip())
+    lines.append("| " + " | ".join(padded[0]) + " |")
+    lines.append("| " + " | ".join(["---"] * ncols) + " |")
+    for row in padded[1:]:
+        lines.append("| " + " | ".join(row) + " |")
+    if footnotes:
+        for fn in footnotes:
+            if fn.strip():
+                lines.append(fn.strip())
+    return "\n".join(lines)
+
+
+def xml_tables(file, source_id="unknown"):
+    """Extract JATS <table-wrap> tables + captions + footnotes without touching <p> extraction."""
+    def tag(element):
+        return element.tag.rsplit("}", 1)[-1]
+
+    root = ET.parse(str(file)).getroot()
+    tables = []
+
+    def visit(element, section):
+        name = tag(element)
+        if name in ("sec", "abstract", "app"):
+            heading = next((child for child in element if tag(child) == "title"), None)
+            if heading is not None:
+                section = "".join(heading.itertext()).strip() or section
+        if name == "table-wrap":
+            tw_id = element.get("id") or element.get("{http://www.w3.org/XML/1998/namespace}id") or "tw-{}".format(len(tables) + 1)
+            lbl_el = next((c for c in element if tag(c) == "label"), None)
+            cap_el = next((c for c in element if tag(c) == "caption"), None)
+            lbl = " ".join("".join(lbl_el.itertext()).split()) if lbl_el is not None else ""
+            cap = " ".join("".join(cap_el.itertext()).split()) if cap_el is not None else ""
+            caption = " — ".join(x for x in (lbl, cap) if x)
+            rows = []
+            for tbl in element.iter():
+                if tag(tbl) == "tr":
+                    cells = [" ".join("".join(c.itertext()).split()) for c in tbl if tag(c) in ("th", "td")]
+                    if cells:
+                        rows.append(cells)
+            footnotes = []
+            for fn_wrap in element.iter():
+                if tag(fn_wrap) == "table-wrap-foot":
+                    ft = " ".join("".join(fn_wrap.itertext()).split())
+                    if ft:
+                        footnotes.append(ft)
+            md = _table_rows_to_markdown(rows, caption=caption, footnotes=footnotes)
+            if md or caption:
+                tables.append({
+                    "source_id": source_id,
+                    "table_id": tw_id,
+                    "section": section,
+                    "caption": caption,
+                    "footnotes": footnotes,
+                    "rows": rows,
+                    "markdown": md or caption,
+                    "file": str(Path(file).resolve()),
+                })
+            return
+        for child in element:
+            visit(child, section)
+
+    visit(root, None)
+    return tables
+
+
 def xml_paragraphs(root):
     def tag(element):
         return element.tag.rsplit("}", 1)[-1]
@@ -597,40 +798,336 @@ def make_jats_unit(source, paragraph, file, text, section, heading=False):
     }
 
 
-def extract_pdf_pages(path):
-    """Extract per-page text from PDF using fitz -> pypdf -> pdftotext."""
+def extract_pdf_pages_and_tables(path):
+    """Extract per-page text and tables from PDF using fitz -> pdfplumber -> pypdf -> pdftotext."""
+    pages = []
+    tables = []
     try:
         import fitz  # type: ignore
-        pages = []
         with fitz.open(str(path)) as doc:
             for idx, page in enumerate(doc, 1):
                 pages.append((idx, page.get_text("text") or ""))
-        return pages
+                try:
+                    finder = page.find_tables() if hasattr(page, "find_tables") else None
+                    if finder and getattr(finder, "tables", None):
+                        for t in finder.tables:
+                            rows = t.extract()
+                            if rows:
+                                tables.append((idx, rows))
+                except Exception:
+                    pass
+        if pages:
+            return pages, tables
     except Exception:
-        pass
+        pages = []
+    try:
+        import pdfplumber  # type: ignore
+        with pdfplumber.open(str(path)) as pdf:
+            for idx, page in enumerate(pdf.pages, 1):
+                pages.append((idx, page.extract_text() or ""))
+                try:
+                    for rows in (page.extract_tables() or []):
+                        if rows:
+                            tables.append((idx, rows))
+                except Exception:
+                    pass
+        if pages:
+            return pages, tables
+    except Exception:
+        pages = []
     try:
         from pypdf import PdfReader  # type: ignore
         reader = PdfReader(str(path))
-        return [(idx, page.extract_text() or "") for idx, page in enumerate(reader.pages, 1)]
+        pages = [(idx, page.extract_text() or "") for idx, page in enumerate(reader.pages, 1)]
+        if pages:
+            return pages, tables
     except Exception:
-        pass
+        pages = []
     if shutil.which("pdftotext"):
         try:
             proc = subprocess.run(["pdftotext", str(path), "-"], capture_output=True, text=True, timeout=60)
             if proc.returncode == 0 and proc.stdout:
                 chunks = proc.stdout.split("\f")
-                return [(idx, chunk) for idx, chunk in enumerate(chunks, 1) if chunk.strip()]
+                return [(idx, chunk) for idx, chunk in enumerate(chunks, 1) if chunk.strip()], tables
         except Exception:
             pass
-    return []
+    return [], []
+
+
+def extract_pdf_pages(path):
+    pages, _ = extract_pdf_pages_and_tables(path)
+    return pages
+
+
+class _HTMLTableAndTextParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.skip_depth = 0
+        self.in_table = False
+        self.in_caption = False
+        self.in_row = False
+        self.in_cell = False
+        self.cur_caption = []
+        self.cur_rows = []
+        self.cur_row = []
+        self.cur_cell = []
+        self.chunks = []
+        self.cur_text = []
+        self.cur_heading = False
+
+    def _flush_text(self):
+        txt = " ".join("".join(self.cur_text).split())
+        self.cur_text = []
+        if txt:
+            self.chunks.append(("heading" if self.cur_heading else "paragraph", txt, None))
+        self.cur_heading = False
+
+    def handle_starttag(self, tag, attrs):
+        t = tag.lower()
+        if t in ("script", "style"):
+            self.skip_depth += 1
+            return
+        if self.skip_depth:
+            return
+        if t in ("h1", "h2", "h3", "h4", "h5", "h6"):
+            self._flush_text()
+            self.cur_heading = True
+        elif t in ("p", "div", "li", "section", "br"):
+            if not self.in_table:
+                self._flush_text()
+        elif t == "table":
+            self._flush_text()
+            self.in_table = True
+            self.cur_caption = []
+            self.cur_rows = []
+        elif self.in_table and t == "caption":
+            self.in_caption = True
+        elif self.in_table and t == "tr":
+            self.in_row = True
+            self.cur_row = []
+        elif self.in_table and self.in_row and t in ("th", "td"):
+            self.in_cell = True
+            self.cur_cell = []
+
+    def handle_endtag(self, tag):
+        t = tag.lower()
+        if t in ("script", "style") and self.skip_depth:
+            self.skip_depth -= 1
+            return
+        if self.skip_depth:
+            return
+        if self.in_table:
+            if t == "caption":
+                self.in_caption = False
+            elif t in ("th", "td") and self.in_cell:
+                self.in_cell = False
+                self.cur_row.append(" ".join("".join(self.cur_cell).split()))
+            elif t == "tr" and self.in_row:
+                self.in_row = False
+                if self.cur_row:
+                    self.cur_rows.append(self.cur_row)
+            elif t == "table":
+                self.in_table = False
+                cap = " ".join("".join(self.cur_caption).split())
+                md = _table_rows_to_markdown(self.cur_rows, caption=cap or None)
+                if md:
+                    self.chunks.append(("table", md, {"caption": cap, "rows": self.cur_rows}))
+        elif t in ("h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "li", "section"):
+            self._flush_text()
+
+    def handle_data(self, data):
+        if self.skip_depth:
+            return
+        if self.in_table:
+            if self.in_caption:
+                self.cur_caption.append(data)
+            elif self.in_cell:
+                self.cur_cell.append(data)
+        else:
+            self.cur_text.append(data)
+
+    def close(self):
+        super().close()
+        self._flush_text()
+
+
+def _extract_docx_units(path, source_id):
+    def local(tag):
+        return tag.rsplit("}", 1)[-1]
+
+    try:
+        with zipfile.ZipFile(str(path), "r") as zf:
+            xml_bytes = zf.read("word/document.xml")
+    except (zipfile.BadZipFile, KeyError, OSError) as exc:
+        raise ValueError("DOCX 读取失败：{}".format(exc)) from exc
+    root = ET.fromstring(xml_bytes)
+    body = next((el for el in root if local(el.tag) == "body"), root)
+    units = []
+    section = None
+    idx = 0
+    for child in body:
+        cname = local(child.tag)
+        if cname == "p":
+            txt = "".join("".join(n.itertext()) for n in child.iter() if local(n.tag) == "t").strip()
+            if not txt:
+                continue
+            style_val = ""
+            for el in child.iter():
+                if local(el.tag) == "pStyle":
+                    for av in el.attrib.values():
+                        style_val = str(av)
+                        break
+            is_heading = bool(re.search(r"heading|title", style_val, re.I))
+            idx += 1
+            if is_heading:
+                section = txt
+            units.append({
+                "unit_id": "{}-b{}".format(source_id, idx),
+                "source_id": source_id,
+                "source_file": str(path.resolve()),
+                "kind": "heading" if is_heading else "paragraph",
+                "paragraph_id": None,
+                "page": None,
+                "section": section,
+                "text": txt,
+                "loc": {"type": "docx_block", "block": idx},
+            })
+        elif cname == "tbl":
+            rows = []
+            for tr in child:
+                if local(tr.tag) != "tr":
+                    continue
+                row = []
+                for tc in tr:
+                    if local(tc.tag) != "tc":
+                        continue
+                    cell_txt = " ".join(
+                        "".join(n.itertext()) for n in tc.iter() if local(n.tag) == "t"
+                    ).strip()
+                    row.append(cell_txt)
+                if any(row):
+                    rows.append(row)
+            md = _table_rows_to_markdown(rows)
+            if md:
+                idx += 1
+                units.append({
+                    "unit_id": "{}-t{}".format(source_id, idx),
+                    "source_id": source_id,
+                    "source_file": str(path.resolve()),
+                    "kind": "table",
+                    "paragraph_id": None,
+                    "page": None,
+                    "section": section,
+                    "text": md,
+                    "loc": {"type": "docx_table", "block": idx},
+                })
+    return units
+
+
+def _extract_csv_units(path, source_id, ext):
+    raw = read_text(path)
+    delim = "\t" if ext == ".tsv" else ","
+    if ext == ".csv":
+        try:
+            delim = csv.Sniffer().sniff(raw[:4096], delimiters=",\t;|").delimiter
+        except csv.Error:
+            delim = ","
+    rows = [r for r in csv.reader(io.StringIO(raw), delimiter=delim) if any(c.strip() for c in r)]
+    if not rows:
+        return []
+    header, body = rows[0], rows[1:]
+    units = []
+    chunk_size = 25
+    if not body:
+        md = _table_rows_to_markdown([header])
+        units.append({
+            "unit_id": "{}-t1".format(source_id),
+            "source_id": source_id,
+            "source_file": str(path.resolve()),
+            "kind": "table",
+            "paragraph_id": None,
+            "page": None,
+            "section": path.name,
+            "text": md,
+            "loc": {"type": "table_chunk", "chunk": 1},
+        })
+        return units
+    for ci, start in enumerate(range(0, len(body), chunk_size), 1):
+        md = _table_rows_to_markdown([header] + body[start:start + chunk_size])
+        units.append({
+            "unit_id": "{}-t{}".format(source_id, ci),
+            "source_id": source_id,
+            "source_file": str(path.resolve()),
+            "kind": "table",
+            "paragraph_id": None,
+            "page": None,
+            "section": path.name,
+            "text": md,
+            "loc": {"type": "table_chunk", "chunk": ci, "row_start": start + 1},
+        })
+    return units
+
+
+def _extract_jsonl_units(path, source_id):
+    raw = read_text(path)
+    units = []
+    for ln, line in enumerate(raw.splitlines(), 1):
+        s = line.strip()
+        if not s:
+            continue
+        try:
+            obj = json.loads(s)
+        except ValueError as exc:
+            raise ValueError("{} 第 {} 行 JSONL 解析失败：{}".format(path.name, ln, exc)) from exc
+        if isinstance(obj, dict):
+            pid = first_text(obj, PARAGRAPH_IDS)
+            txt = first_text(obj, TEXT_KEYS, allow_blank=True)
+            sec = first_text(obj, ("section", "heading", "title", "name"))
+            if pid and txt is not None:
+                units.append(make_jats_unit(source_id, pid, path, txt, sec))
+                continue
+            parts = []
+            for k, v in obj.items():
+                val = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+                parts.append("{}: {}".format(k, val))
+            text = " | ".join(parts)
+            uid = "{}-l{}".format(source_id, ln)
+            units.append({
+                "unit_id": uid,
+                "source_id": source_id,
+                "source_file": str(path.resolve()),
+                "kind": "paragraph",
+                "paragraph_id": pid,
+                "page": None,
+                "section": sec,
+                "text": text,
+                "loc": {"type": "jsonl_line", "line": ln},
+            })
+        else:
+            units.append({
+                "unit_id": "{}-l{}".format(source_id, ln),
+                "source_id": source_id,
+                "source_file": str(path.resolve()),
+                "kind": "paragraph",
+                "paragraph_id": None,
+                "page": None,
+                "section": None,
+                "text": json.dumps(obj, ensure_ascii=False),
+                "loc": {"type": "jsonl_line", "line": ln},
+            })
+    return units
 
 
 def extract_unstructured_units(path, source_id):
-    """Extract paragraph/block units from PDF, Markdown, HTML, or plain text."""
+    """Extract paragraph/table units from PDF, DOCX, CSV/TSV, JSONL, Markdown, HTML, or plain text."""
     ext = path.suffix.lower()
     units = []
     if ext == ".pdf":
-        for page_num, page_text in extract_pdf_pages(path):
+        pages, pdf_tables = extract_pdf_pages_and_tables(path)
+        tables_by_page = defaultdict(list)
+        for pno, rows in pdf_tables:
+            tables_by_page[pno].append(rows)
+        for page_num, page_text in pages:
             blocks = [b.strip() for b in re.split(r"\n\s*\n+", page_text) if b.strip()]
             for idx, block in enumerate(blocks, 1):
                 uid = "{}-p{}-b{}".format(source_id, page_num, idx)
@@ -645,13 +1142,50 @@ def extract_unstructured_units(path, source_id):
                     "text": block,
                     "loc": {"type": "pdf_page", "page": page_num, "block": idx},
                 })
+            for tidx, rows in enumerate(tables_by_page.get(page_num, []), 1):
+                md = _table_rows_to_markdown(rows)
+                if md:
+                    units.append({
+                        "unit_id": "{}-p{}-t{}".format(source_id, page_num, tidx),
+                        "source_id": source_id,
+                        "source_file": str(path.resolve()),
+                        "kind": "table",
+                        "paragraph_id": None,
+                        "page": page_num,
+                        "section": None,
+                        "text": md,
+                        "loc": {"type": "pdf_table", "page": page_num, "table": tidx},
+                    })
         return units
+
+    if ext == ".docx":
+        return _extract_docx_units(path, source_id)
+    if ext in (".csv", ".tsv"):
+        return _extract_csv_units(path, source_id, ext)
+    if ext in (".jsonl", ".ndjson"):
+        return _extract_jsonl_units(path, source_id)
 
     raw = read_text(path)
     if ext in (".html", ".htm"):
-        raw = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw, flags=re.S | re.I)
-        raw = re.sub(r"</?(p|div|h[1-6]|li|tr|section|br)[^>]*>", "\n\n", raw, flags=re.I)
-        raw = re.sub(r"<[^>]+>", " ", raw)
+        parser = _HTMLTableAndTextParser()
+        parser.feed(raw)
+        parser.close()
+        section = None
+        for idx, (kind, chunk_text, _) in enumerate(parser.chunks, 1):
+            if kind == "heading":
+                section = chunk_text
+            units.append({
+                "unit_id": "{}-{}".format(source_id, "t" + str(idx) if kind == "table" else "b" + str(idx)),
+                "source_id": source_id,
+                "source_file": str(path.resolve()),
+                "kind": kind,
+                "paragraph_id": None,
+                "page": None,
+                "section": section,
+                "text": chunk_text,
+                "loc": {"type": "html_table" if kind == "table" else "text_block", "block": idx},
+            })
+        return units
 
     section = None
     idx = 0
@@ -675,17 +1209,20 @@ def extract_unstructured_units(path, source_id):
                 "loc": {"type": "text_block", "block": idx},
             })
             continue
+        block_lines = [ln.strip() for ln in clean.splitlines() if ln.strip()]
+        is_md_table = (len(block_lines) >= 2 and block_lines[0].startswith("|")
+                       and re.match(r"^\|[\s:|-]+\|?$", block_lines[1]))
         idx += 1
         units.append({
-            "unit_id": "{}-b{}".format(source_id, idx),
+            "unit_id": "{}-{}".format(source_id, "t" + str(idx) if is_md_table else "b" + str(idx)),
             "source_id": source_id,
             "source_file": str(path.resolve()),
-            "kind": "paragraph",
+            "kind": "table" if is_md_table else "paragraph",
             "paragraph_id": None,
             "page": None,
             "section": section,
             "text": clean,
-            "loc": {"type": "text_block", "block": idx},
+            "loc": {"type": "md_table" if is_md_table else "text_block", "block": idx},
         })
     return units
 
@@ -926,10 +1463,33 @@ def ingest_manifest_corpus(root):
             "paragraphs": 0, "same_id": 0, "text_equal": 0, "text_differ": [], "xml_only": [], "json_only": [],
         }
         discovered = list(collect_xml(json_units[identifier], xml_documents[identifier], identifier, counts, xml_check))
+        for xpath, _ in xml_documents[identifier]:
+            try:
+                for tw in xml_tables(xpath, source_id=identifier):
+                    tid = tw["table_id"]
+                    discovered.append({
+                        "unit_id": "{}:{}".format(identifier, tid),
+                        "source_id": identifier,
+                        "source_file": tw["file"],
+                        "kind": "table",
+                        "paragraph_id": tid,
+                        "page": None,
+                        "section": tw.get("section"),
+                        "text": tw["markdown"],
+                        "loc": {"type": "jats_table", "value": tid},
+                        "from_xml": True,
+                    })
+            except Exception:
+                pass
         used_unstructured = False
         if not discovered and unstructured_by_source.get(identifier):
             for upath in unstructured_by_source[identifier]:
-                discovered.extend(extract_unstructured_units(upath, identifier))
+                try:
+                    discovered.extend(extract_unstructured_units(upath, identifier))
+                except Exception as exc:
+                    rel_u = upath.relative_to(root).as_posix()
+                    issue(issues, "warn", "PARSE_FAILED",
+                          "非结构化文件 {} 解析失败：{}".format(rel_u, exc), {"source_id": identifier, "file": rel_u})
             used_unstructured = bool(discovered)
         modes.add("unit_id" if used_unstructured else "paragraph_id")
 
@@ -1005,6 +1565,19 @@ def ingest_plain_corpus(root):
                 paras, doi = xml_document(path)
                 for pid, text, sec in paras:
                     src_units.append(make_jats_unit(sid, pid, path, text, sec))
+                for tw in xml_tables(path, source_id=sid):
+                    tid = tw["table_id"]
+                    src_units.append({
+                        "unit_id": "{}:{}".format(sid, tid),
+                        "source_id": sid,
+                        "source_file": tw["file"],
+                        "kind": "table",
+                        "paragraph_id": tid,
+                        "page": None,
+                        "section": tw.get("section"),
+                        "text": tw["markdown"],
+                        "loc": {"type": "jats_table", "value": tid},
+                    })
             elif fmt == "json":
                 content = json.loads(read_text(path))
                 doi = own_doi(content)
@@ -1177,11 +1750,147 @@ def show_units(args):
     return 0
 
 
+def build_contract_summary(contract, cid):
+    fields = contract.get("fields") or []
+    req_top = [f["name"] for f in fields if f.get("depth", 1) <= 1 and f.get("required", True)]
+    opt_top = [f["name"] for f in fields if f.get("depth", 1) <= 1 and not f.get("required", True)]
+    return {
+        "case_id": cid,
+        "found": bool(contract.get("found")),
+        "where": contract.get("where"),
+        "allows_extra": contract.get("allows_extra", True),
+        "status_enum": contract.get("status_enum"),
+        "required_top_level": req_top,
+        "optional_top_level": opt_top,
+        "fields": fields,
+    }
+
+
+def _unit_anchor(u):
+    pid = u.get("paragraph_id") or "-"
+    page = u.get("page") if u.get("page") is not None else "-"
+    return "[{} | src={} | pid={} | page={} | kind={}]".format(
+        u.get("unit_id"), u.get("source_id"), pid, page, u.get("kind") or "paragraph"
+    )
+
+
+def build_clean_corpus_md(sources, units):
+    by_src = defaultdict(list)
+    for u in units:
+        by_src[u.get("source_id") or "_unknown"].append(u)
+    lines = ["# 标准化语料全文索引（clean_corpus）", ""]
+    for s in sources:
+        sid = s.get("source_id") or "_unknown"
+        lines.append("## Source: {} — {}".format(sid, s.get("title") or "(untitled)"))
+        if s.get("doi"):
+            lines.append("- DOI: `{}`".format(s["doi"]))
+        if s.get("files"):
+            lines.append("- Files: {}".format(", ".join("`{}`".format(x) for x in s["files"])))
+        lines.append("")
+        cur_sec = object()
+        mine = sorted(by_src.get(sid, []), key=lambda x: x.get("order", 0))
+        if not mine:
+            lines.append("_（无可用文本单元）_\n")
+            continue
+        for u in mine:
+            sec = u.get("section") or "(未分节)"
+            if sec != cur_sec:
+                cur_sec = sec
+                lines.append("### {}".format(sec))
+                lines.append("")
+            anchor = _unit_anchor(u)
+            text = (u.get("text") or "").strip()
+            if u.get("kind") == "table":
+                lines.append(anchor)
+                lines.append("")
+                lines.append(text)
+                lines.append("")
+            else:
+                lines.append("- {} {}".format(anchor, text))
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+METRIC_CONDITION_RX = re.compile(
+    r"(?:"
+    r"\b(?:RMSE|MAE|MSE|MAPE|R2|R\^2|F1(?:-score)?|AUROC|AUC|AUPRC|accuracy|precision|recall|BLEU|ROUGE|"
+    r"p\s*[<>=≤≥]\s*0\.\d+|CI|confidence\s+interval|HR|OR|RR|IC50|EC50|cohort|baseline|outperform(?:s|ed|ing)?|"
+    r"underperform(?:s|ed|ing)?|ablation|fold-\d+|throughput|latency)\b"
+    r"|\b\d+(?:\.\d+)?\s*(?:±\s*\d+(?:\.\d+)?)?\s*"
+    r"(?:%|nm|μm|um|mm|cm|m|°C|K|min-1|min⁻¹|s|ms|μs|Hz|kHz|MHz|GHz|mg/kg|mg/mL|μg/mL|mol/L|M|mM|μM|eV|W|kW|V|mV|mA|Pa|kPa|MPa|GPa|ppm|ppb|GB|MB)\b"
+    r"|\bn\s*=\s*\d+"
+    r")",
+    re.I,
+)
+FOOTNOTE_RX = re.compile(r"^\s*(?:Table\s+\d+|Note[s]?\s*[:.]|Abbreviations?\s*[:.]|注\s*[：:])", re.I)
+
+
+def build_tables_and_metrics_md(sources, units):
+    lines = ["# 论文表格、实验条件与定量指标汇总（tables_and_metrics）", ""]
+    table_units = [u for u in units if u.get("kind") == "table"]
+    lines.append("## 一、结构化表格提取（共 {} 个表格单元）".format(len(table_units)))
+    lines.append("")
+    if table_units:
+        for u in table_units:
+            lines.append("### {} ({})".format(u.get("unit_id"), u.get("section") or "未分节"))
+            lines.append("- Anchor: {}".format(_unit_anchor(u)))
+            lines.append("")
+            lines.append((u.get("text") or "").strip())
+            lines.append("")
+    else:
+        lines.append("_（当前语料未检测到独立表格块；若表格被线性化在正文段落中，见下方定量指标与实验条件提取）_")
+        lines.append("")
+
+    metric_hits = []
+    footnote_hits = []
+    for u in sorted(units, key=lambda x: x.get("order", 0)):
+        if u.get("kind") == "table":
+            continue
+        txt = (u.get("text") or "").strip()
+        if not txt:
+            continue
+        if FOOTNOTE_RX.search(txt):
+            footnote_hits.append((u, txt))
+        if METRIC_CONDITION_RX.search(txt):
+            metric_hits.append((u, txt))
+
+    lines.append("## 二、表注 / 缩写说明（共 {} 条）".format(len(footnote_hits)))
+    lines.append("")
+    if footnote_hits:
+        for u, txt in footnote_hits[:80]:
+            lines.append("- {} {}".format(_unit_anchor(u), " ".join(txt.split())))
+    else:
+        lines.append("_（未检测到独立表注段落）_")
+    lines.append("")
+
+    lines.append("## 三、定量指标、样本量与实验条件句汇总（共 {} 条）".format(len(metric_hits)))
+    lines.append("")
+    if metric_hits:
+        for u, txt in metric_hits[:200]:
+            lines.append("- {} {}".format(_unit_anchor(u), " ".join(txt.split())))
+    else:
+        lines.append("_（未匹配到定量指标或条件数值行，请在 clean_corpus.md 中按章节精读）_")
+    lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _is_within(path, parent):
+    try:
+        path.relative_to(parent)
+        return True
+    except ValueError:
+        return False
+
+
 def ingest(args):
     root = args.input.resolve()
     work = args.work.resolve()
+    out_env = Path(env_dir("CASE_OUTPUT_DIR", "/app/output")).resolve()
     if not root.is_dir():
         print("输入目录不存在：{}".format(root), file=sys.stderr)
+        return 1
+    if _is_within(work, root) or _is_within(work, out_env):
+        print("kg_ingest: --work ({}) 不得与 --input ({}) 或输出目录 ({}) 重叠".format(work, root, out_env), file=sys.stderr)
         return 1
     work.mkdir(parents=True, exist_ok=True)
 
@@ -1208,10 +1917,17 @@ def ingest(args):
         sources, units, audit, issues, mode = ingest_plain_corpus(root)
 
     corpus_map = build_corpus_map(sources, units)
+    contract_summary = build_contract_summary(contract, cid)
+    clean_md = build_clean_corpus_md(sources, units)
+    tables_md = build_tables_and_metrics_md(sources, units)
+
     write_atomic(work / "units.jsonl", "".join(json.dumps(u, ensure_ascii=False, allow_nan=False) + "\n" for u in units))
     write_json(work / "sources.json", sources)
     write_json(work / "source_audit.json", audit)
     write_json(work / "corpus_map.json", corpus_map)
+    write_json(work / "contract_summary.json", contract_summary)
+    write_atomic(work / "clean_corpus.md", clean_md)
+    write_atomic(work / "tables_and_metrics.md", tables_md)
     write_json(work / "ingest_meta.json", {
         "case_id": cid,
         "input_dir": str(root),
@@ -1228,12 +1944,17 @@ def ingest(args):
     if case_err:
         print("!! case.json 解析失败：{}".format(case_err))
     if contract["found"]:
-        print("output_contract（来自 {}，allows_extra={}）字段 {} 个：".format(
-            contract["where"], contract["allows_extra"], len(contract["fields"])))
+        print("output_contract（来自 {}，allows_extra={}，status_enum={}）字段 {} 个：".format(
+            contract["where"], contract["allows_extra"], contract.get("status_enum"), len(contract["fields"])))
         for f in contract["fields"]:
-            print("  - {} ({}，{}) {}".format(
+            extra_info = ""
+            if f.get("enum"):
+                extra_info += " enum={}".format(f["enum"])
+            if f.get("nested_properties"):
+                extra_info += " nested_keys={}".format(sorted(f["nested_properties"].keys()))
+            print("  - {} ({}，{}) {}{}".format(
                 f["name"], f.get("type") or "any", "必填" if f.get("required", True) else "可选",
-                (f.get("description") or "")[:72]))
+                (f.get("description") or "")[:60], extra_info))
     else:
         print("（未显式解析到 output_contract，按 task.md 输出要求自行构造 result.json）")
 
@@ -1244,7 +1965,7 @@ def ingest(args):
         print("（无 task.md）")
 
     print("\n== 3/3 语料索引、来源审计与阅读命令 ==")
-    print("工作区写入：{}/{{units.jsonl, sources.json, source_audit.json, corpus_map.json, ingest_meta.json}}".format(work))
+    print("工作区写入：{}/{{contract_summary.json, units.jsonl, sources.json, source_audit.json, corpus_map.json, clean_corpus.md, tables_and_metrics.md, ingest_meta.json}}".format(work))
     print("定位规则：{}".format(audit["locator_rule"]))
     for entry in audit.get("sources") or []:
         print("来源 {}：{}".format(entry.get("source_id"), entry.get("assessment")))

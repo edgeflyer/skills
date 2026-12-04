@@ -64,7 +64,14 @@ def matches(node, spec):
         if key == "label_contains":
             if not isinstance(value, str):
                 raise ValueError("label_contains 必须是字符串")
-            labels = [node.get("label")] + (node.get("aliases") or [])
+            raw_aliases = node.get("aliases")
+            if isinstance(raw_aliases, list):
+                alias_list = raw_aliases
+            elif isinstance(raw_aliases, str):
+                alias_list = [raw_aliases]
+            else:
+                alias_list = []
+            labels = [node.get("label")] + alias_list
             if not any(isinstance(label, str) and value.casefold() in label.casefold() for label in labels):
                 return False
         elif node.get(key) != value:
@@ -173,7 +180,8 @@ def summarize_subgraph(operation, results, nodes):
             add_e(e.get("edge_id"))
             add_n(e.get("head"))
             add_n(e.get("tail"))
-            cond = "；".join("{}={}".format(k, v) for k, v in (e.get("conditions") or {}).items())
+            raw_conds = e.get("conditions")
+            cond = "；".join("{}={}".format(k, v) for k, v in (raw_conds.items() if isinstance(raw_conds, dict) else ()))
             lines.append("{} —{}{}→ {} [{}]".format(
                 label_of(e.get("head")), e.get("relation"),
                 "(否定)" if e.get("polarity") == "negative" else "",
@@ -226,15 +234,25 @@ def summarize_subgraph(operation, results, nodes):
 
 class KnowledgeGraph:
     def __init__(self, graph):
+        if not isinstance(graph, dict):
+            raise ValueError("graph.json 顶层必须是 JSON 对象")
+        raw_nodes = graph.get("nodes")
+        raw_edges = graph.get("edges")
+        if not isinstance(raw_nodes, list) or not isinstance(raw_edges, list):
+            raise ValueError("graph.json 必须包含 nodes 与 edges 数组")
         self.nodes = {}
-        for node in graph["nodes"]:
+        for node in raw_nodes:
+            if not isinstance(node, dict):
+                continue
             identifier = node.get("node_id")
             if isinstance(identifier, str) and identifier.strip():
                 self.nodes.setdefault(identifier, node)
 
         self.edges = []
         self.adjacency = defaultdict(list)
-        for edge in graph["edges"]:
+        for edge in raw_edges:
+            if not isinstance(edge, dict):
+                continue
             edge_id, head, tail = (edge.get(key) for key in ("edge_id", "head", "tail"))
             if not all(isinstance(key, str) for key in (edge_id, head, tail)):
                 continue
@@ -429,15 +447,15 @@ class KnowledgeGraph:
             return [], "没有匹配对比目标的节点"
 
         entries = []
-        participating_edges = []
         for nid in target_ids:
             node = self.nodes[nid]
             rel_rows = []
+            node_edges = []
             seen_e = set()
             for neighbor, idx in self.adjacency[nid]:
                 edge = self.edges[idx]
                 eid = edge.get("edge_id")
-                if eid in seen_e:
+                if idx in seen_e:
                     continue
                 if edge.get("derived") and (relations is None or "is_instance_of" not in relations):
                     continue
@@ -445,8 +463,8 @@ class KnowledgeGraph:
                     continue
                 if not matches_edge(edge, edge_where):
                     continue
-                seen_e.add(eid)
-                participating_edges.append(edge)
+                seen_e.add(idx)
+                node_edges.append(edge)
                 direction = "outgoing" if edge["head"] == nid else "incoming"
                 other = self.nodes[neighbor]
                 rel_rows.append({
@@ -454,19 +472,49 @@ class KnowledgeGraph:
                     "direction": direction,
                     "relation": edge.get("relation"),
                     "polarity": edge.get("polarity"),
-                    "conditions": edge.get("conditions") or {},
+                    "conditions": edge.get("conditions") if isinstance(edge.get("conditions"), dict) else {},
                     "counterpart": {"node_id": other.get("node_id"), "label": other.get("label"), "type": other.get("type")},
                     "evidence": edge.get("evidence") or [],
                 })
-            entries.append({"node": node, "relations": rel_rows})
+            entries.append({"node": node, "relations": rel_rows, "_node_edges": node_edges})
 
         if group_by_source:
             by_src = {}
             for entry in entries:
-                sid = entry["node"].get("source_id") or "_concept"
-                by_src.setdefault(sid, []).append(entry)
-            return [{"source_id": sid, "entries": grp, "_edges": participating_edges} for sid, grp in by_src.items()], None
-        return [{"source_id": None, "entries": entries, "_edges": participating_edges}], None
+                raw_sid = entry["node"].get("source_id")
+                is_concept = entry["node"].get("scope") == "concept" and raw_sid is None
+                gkey = (True, None) if is_concept else (False, raw_sid if isinstance(raw_sid, str) else json.dumps(raw_sid, ensure_ascii=False, sort_keys=True))
+                by_src.setdefault(gkey, []).append(entry)
+            grouped = []
+            for (is_concept, sid_label), grp in by_src.items():
+                grp_edges = []
+                seen_ge = set()
+                clean_grp = []
+                for e_row in grp:
+                    for ed in e_row["_node_edges"]:
+                        ekey = (ed.get("edge_id"), ed.get("head"), ed.get("tail"), ed.get("relation"))
+                        if ekey not in seen_ge:
+                            seen_ge.add(ekey)
+                            grp_edges.append(ed)
+                    clean_grp.append({"node": e_row["node"], "relations": e_row["relations"]})
+                grouped.append({
+                    "source_id": None if is_concept else sid_label,
+                    "is_concept_group": is_concept,
+                    "entries": clean_grp,
+                    "_edges": grp_edges,
+                })
+            return grouped, None
+
+        all_edges = []
+        seen_ae = set()
+        clean_entries = []
+        for e_row in entries:
+            for ed in e_row["_node_edges"]:
+                if ed.get("edge_id") not in seen_ae:
+                    seen_ae.add(ed.get("edge_id"))
+                    all_edges.append(ed)
+            clean_entries.append({"node": e_row["node"], "relations": e_row["relations"]})
+        return [{"source_id": None, "entries": clean_entries, "_edges": all_edges}], None
 
     def query(self, row):
         keys = [operation for operation in OPERATIONS if operation in row]
@@ -531,8 +579,22 @@ class KnowledgeGraph:
 RUNNER = """#!/bin/sh
 # 离线重放图谱查询（只需 Python 3 标准库）：在本目录运行 sh {runner}
 cd "$(dirname "$0")" || exit 1
-python3 kg_query.py --graph {graph_q} --queries {queries_q} --out "${{TMPDIR:-/tmp}}/kg_query.rerun.json" --expect {results_q}
+SCRIPT="./kg_query.py"
+[ -f "$SCRIPT" ] || SCRIPT="/skills/weekly-skill/scripts/kg_query.py"
+OUT_TMP="${{TMPDIR:-/tmp}}/kg_query.rerun.$$.json"
+trap 'rm -f "$OUT_TMP"' EXIT
+python3 "$SCRIPT" --graph {graph_q} --queries {queries_q} --out "$OUT_TMP" --expect {results_q}
 """
+
+
+def _strict_json_equal(a, b):
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return set(a.keys()) == set(b.keys()) and all(_strict_json_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_strict_json_equal(x, y) for x, y in zip(a, b))
+    return type(a) is type(b) and a == b
 
 
 def compare_results(results, expected_path):
@@ -541,10 +603,14 @@ def compare_results(results, expected_path):
     if not isinstance(expected, list):
         return ["(文件不是查询结果数组)"]
     differ = []
-    for index in range(max(len(current), len(expected))):
-        mine = current[index] if index < len(current) else None
-        theirs = expected[index] if index < len(expected) else None
-        if mine != theirs:
+    if len(current) != len(expected):
+        for index in range(min(len(current), len(expected)), max(len(current), len(expected))):
+            row = current[index] if index < len(current) else expected[index]
+            label = row.get("query_id") if isinstance(row, dict) else None
+            differ.append(str(label if label is not None else "#{}".format(index + 1)))
+    for index in range(min(len(current), len(expected))):
+        mine, theirs = current[index], expected[index]
+        if not _strict_json_equal(mine, theirs):
             row = mine if isinstance(mine, dict) else theirs
             label = row.get("query_id") if isinstance(row, dict) else None
             differ.append(str(label if label is not None else "#{}".format(index + 1)))
@@ -590,12 +656,25 @@ def main():
     parser.add_argument("--expect", type=Path, help="与已交付结果逐项比对，不一致时退出码为 1")
     parser.add_argument("--write-runner", type=Path, help="写出可离线重放脚本 run_queries.sh")
     args = parser.parse_args()
+    if args.out.name == "result.json":
+        parser.error("--out 不得指向 result.json")
+    if args.write_runner and args.write_runner.name == "result.json":
+        parser.error("--write-runner 不得指向 result.json")
+    if args.expect and args.out.resolve() == args.expect.resolve():
+        parser.error("--out 与 --expect 不得指向同一文件")
     try:
         graph = KnowledgeGraph(json.loads(read_text(args.graph)))
         queries = json.loads(read_text(args.queries))
         if not isinstance(queries, list):
             raise ValueError("queries 需要 JSON 数组")
         results, failed, duplicates = run_queries(graph, queries)
+        if args.expect:
+            differ = compare_results(results, args.expect)
+            if differ:
+                print("重放不一致：{} 与 {} 不同".format("、".join(differ[:10]), args.expect.name))
+                write_json(args.out, results)
+                return 1
+            print("重放一致：{} 个查询的结果与 {} 相同".format(len(results), args.expect.name))
         write_json(args.out, results)
         limit = 19 if len(results) > 20 else len(results)
         for row in results[:limit]:
@@ -608,20 +687,18 @@ def main():
         if failed:
             print("有 {} 条查询定义无效，已在结果中标 error，其余照常执行".format(len(failed)))
         if args.write_runner:
+            base_dir = args.write_runner.resolve().parent
+            g_rel = os.path.relpath(str(args.graph.resolve()), str(base_dir))
+            q_rel = os.path.relpath(str(args.queries.resolve()), str(base_dir))
+            r_rel = os.path.relpath(str(args.out.resolve()), str(base_dir))
             write_atomic(args.write_runner, RUNNER.format(
-                runner=args.write_runner.name, graph=args.graph.name, queries=args.queries.name,
-                results=args.out.name, graph_q=shlex.quote(args.graph.name),
-                queries_q=shlex.quote(args.queries.name), results_q=shlex.quote(args.out.name)))
+                runner=args.write_runner.name, graph=g_rel, queries=q_rel,
+                results=r_rel, graph_q=shlex.quote(g_rel),
+                queries_q=shlex.quote(q_rel), results_q=shlex.quote(r_rel)))
             print("重放脚本 {}".format(args.write_runner))
         if queries and len(failed) == len(queries):
             print("kg_query: 全部查询定义都无效，见 {}".format(args.out), file=sys.stderr)
             return 1
-        if args.expect:
-            differ = compare_results(results, args.expect)
-            if differ:
-                print("重放不一致：{} 与 {} 不同".format("、".join(differ[:10]), args.expect.name))
-                return 1
-            print("重放一致：{} 个查询的结果与 {} 相同".format(len(results), args.expect.name))
     except Exception as exc:
         print("kg_query: " + " ".join(str(exc).split()), file=sys.stderr)
         return 1

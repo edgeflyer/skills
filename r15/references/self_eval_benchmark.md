@@ -1,4 +1,4 @@
-# 本地公平对照评测与回归验收基准（r15 v2）
+# 本地公平对照评测与回归验收基准（r15 v2.1）
 
 > 用于在提交前验证本 Skill 相对于无 Skill 基础 Agent 的真实增益，以及四个独立工具在正例、告警例和硬阻断负例上的稳定性。
 
@@ -27,12 +27,14 @@
 任何对脚本或文档的迭代，均须通过以下三态回归测试（由外部测试集 `_tests/test_r15_v2.py` 锁定）：
 
 ### 1. 正例（期望：`kg_build` OK、`sh run_queries.sh` 重放一致、`kg_check.py` 退出码 `0` 且 0 WARN）
-- **多形态语料**：双篇 Manifest + JATS XML + 汇总索引（含改名 `.txt` XML 嗅探、损坏单文件降级、无结构化段落的 `.txt`/`.pdf` 补建索引）；无 Manifest 的 Markdown/文本/JSON 混合语料。
+- **多形态与多学科语料**：双篇 Manifest + JATS XML（含 `<table-wrap>`）+ 汇总索引（含改名 `.txt` XML 嗅探、损坏单文件降级）；无 Manifest 的 PDF / DOCX / CSV / TSV / JSONL / HTML / Markdown 混合语料；完整产出 `$WORK/{contract_summary.json, clean_corpus.md, tables_and_metrics.md}`。
 - **增量更新**：传入 `--base-graph` 合并新论文，保留底图 `node_id`，正确生成 `incremental_changes` 与 `change_records`。
-- **异构 `output_contract`**：扁平契约、嵌套 `graph: {nodes, edges}` 契约、`direct_fields` 含元信息键、`additionalProperties: false` 严格契约、`uncertainty` 为数组或对象两种形态。
+- **异构 `output_contract`**：扁平契约、嵌套 `graph: {nodes, edges}` 契约、`direct_fields` 含元信息键、`additionalProperties: false` 与顶层 `enum` 锁定、`uncertainty` 为数组或对象两种形态；嵌套字段（`depth > 1`）违例只记入 `warnings[]`（退出码仍为 `0`）。
 - **只读零副作用**：运行 `kg_ingest.py` 与 `kg_check.py` 前后，`/app/output/result.json` 字节级哈希完全不变，且不产生任何 `audit.json`。
 
-### 2. 科研告警例（期望：`kg_check.py` 退出码 `0`，但精确报告对应 `WARN`）
+### 2. 科研告警例与嵌套检查（期望：`kg_check.py` 退出码 `0`，但精确报告对应 `WARN`）
+- `NESTED_FIELD_MISSING` / `NESTED_TYPE_MISMATCH` / `NESTED_ENUM_VIOLATION` / `NESTED_EXTRA_FIELD`（所有 `depth > 1` 嵌套契约问题）
+- `INCOMPARABLE_CONTRADICTS`（不同场景/数据集/队列/指标下误建同条件 `contradicts` 边）
 - `QUOTE_NOT_FOUND`（携带 `closest_snippet` 与相似度）
 - `LOCATOR_OUT_OF_BOUNDS`（不存在的段落 ID，或非分页语料出现非空 `page`）
 - `DANGLING_EDGE` 与 `SELF_LOOP`
@@ -43,9 +45,9 @@
 - `PREVIEW_MISSING`（输出目录有图谱但无有效 PDF/PNG 预览）
 
 ### 3. 硬阻断负例（期望：`kg_check.py` 退出码 `1`，精确报告对应 `ERROR`）
-- `BAD_JSON`（`result.json` 缺失、语法损坏或顶层非 JSON 对象）
+- `BAD_JSON`（`result.json` 缺失、语法损坏、顶层非 JSON 对象、重复键或含 `NaN`/`Infinity`）
 - `CASE_ID_MISSING` / `CASE_ID_MISMATCH`
-- `REQUIRED_FIELD_MISSING` 与 `TYPE_MISMATCH`
+- `REQUIRED_FIELD_MISSING`、`TYPE_MISMATCH` 与 `ENUM_VIOLATION`（严格限于 `depth <= 1` 顶层字段）
 - `EXTRA_FIELD_FORBIDDEN`（严格契约下存在未声明顶层字段）
-- `DECLARED_FILE_MISSING` / `DECLARED_FILE_EMPTY`（声明在 `artifacts` 或契约字符串路径中的产物缺失或为 0 字节）
+- `DECLARED_FILE_ESCAPE` / `DECLARED_FILE_MISSING` / `DECLARED_FILE_EMPTY`（声明文件路径逃出 `/app/output`、缺失或为 0 字节）
 - `TEXT_CORRUPTION`（含 NUL/连续乱码 `\ufffd`、未闭合 Markdown 代码围栏、不匹配 LaTeX `\begin`/`\end` 环境）

@@ -1,4 +1,4 @@
-# 端到端完整示例：双篇光催化文献图谱构建与增量更新
+# 端到端完整示例：双篇光催化文献图谱构建、早落盘与增量更新（v2.1）
 
 > **声明**：以下输入数据、中间产物与输出 JSON 均为构造的通用科研示例，仅用于演示本 Skill 四个工具的完整协同方式与交付格式，不代表任何正式评测案例结果。
 
@@ -13,7 +13,7 @@
 
 ---
 
-## 二、第 1 步：`kg_ingest.py` 只读盘点与阅读
+## 二、第 1 步：`kg_ingest.py` 只读盘点、表格指标抽提与阅读
 
 ```bash
 S=/skills/weekly-skill/scripts; W=/app/work
@@ -24,12 +24,13 @@ python3 $S/kg_ingest.py --input /input --work $W
 ```text
 == 1/3 契约与任务（只读盘点，不触碰 /app/output/result.json）==
 case_id: demo-photocat-01
-output_contract（来自 output_contract，allows_extra=True）字段 8 个：
+output_contract（来自 output_contract，allows_extra=True，status_enum=None）字段 8 个：
   - case_id (string，必填) ...
   - nodes (array，必填) ...
   - edges (array，必填) ...
 ...
 == 3/3 语料索引、来源审计与阅读命令 ==
+工作区写入：/app/work/{contract_summary.json, units.jsonl, sources.json, source_audit.json, corpus_map.json, clean_corpus.md, tables_and_metrics.md, ingest_meta.json}
 来源 primary：primary-material.json 的 SHA-256 与 manifest 一致；文件内 DOI 与 manifest 一致
 来源 secondary：secondary-material.json 的 SHA-256 与 manifest 登记值不符；出版方 XML 2/2 个同 ID 段落与正文文本一致；正文已用出版方 XML 逐段交叉核对，证据可按 paragraph_id 复核
 - primary  doi=10.1000/photocat.2024.01  3 段 / 298 字（order 0–2）
@@ -38,7 +39,7 @@ output_contract（来自 output_contract，allows_extra=True）字段 8 个：
   整篇直读：S=/skills/weekly-skill/scripts; W=/app/work; python3 $S/kg_ingest.py --show --work $W --source secondary --from-order 3 --to-order 4 --max-chars 16000
 ```
 
-此时 `/app/output/` 保持完全洁净，脚本未创建或写入任何 `result.json`。
+先检查 `/app/work/contract_summary.json`（确认 `status_enum` 是否锁定）和 `/app/work/tables_and_metrics.md`（核对全部表格行与带单位指标），此时 `/app/output/` 保持完全洁净，脚本未创建或写入任何 `result.json`。
 
 ---
 
@@ -140,9 +141,9 @@ python3 $S/kg_build.py --nodes $W/nodes.jsonl --edges $W/edges.jsonl --units $W/
 
 ---
 
-## 六、第 4 步：由模型自主写入完整 `result.json` 并只读验收
+## 六、第 4 步：早落盘半成品、最终完整写入 `result.json` 与只读 `depth <= 1` 验收
 
-模型直接按 `output_contract` 精准组装 `/app/output/result.json`（完整保留所有节点、边、对齐、查询与 `source_audit`、`sources`、`change_records`、`uncertainty`、`artifacts`，不做人工截断）：
+若语料篇幅较长，先在完成核心子图后原子写出合法 `partial` 阶段版（若 `contract_summary.json` 中 `status_enum` 仅含 `["success"]`，则先备份至 `/app/work/draft_result.json`，绝不将 `"partial"` 写入受限字段）；全部补齐后按 `output_contract` 精准组装完整 `/app/output/result.json`（不截断任何节点、边或引文）：
 
 ```json
 {
