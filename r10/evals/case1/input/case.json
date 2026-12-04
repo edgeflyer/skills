@@ -1,0 +1,51 @@
+{
+  "case_id": "r10-local-case1",
+  "task_type": "paper_notes",
+  "output_contract": {
+    "type": "object",
+    "required": [
+      "case_id",
+      "notes",
+      "section_notes",
+      "paper_card",
+      "knowledge_points",
+      "limitations",
+      "status",
+      "uncertainty"
+    ],
+    "properties": {
+      "case_id": {
+        "type": "string",
+        "description": "沿用本输入的 case_id"
+      },
+      "notes": {
+        "type": "string",
+        "description": "可编辑的研究笔记 Markdown 路径"
+      },
+      "section_notes": {
+        "type": "array",
+        "description": "按论文节序的提要与论证衔接，含锚点"
+      },
+      "paper_card": {
+        "type": "object",
+        "description": "可比较的研究卡片，包括数据、方法、时间、结果和适用条件"
+      },
+      "knowledge_points": {
+        "type": "array",
+        "description": "可检索知识点，含来源及适用限制"
+      },
+      "limitations": {
+        "type": "array",
+        "description": "局限、提出者、证据和影响"
+      },
+      "status": {
+        "type": "string",
+        "description": "本次交付状态及必要的状态说明"
+      },
+      "uncertainty": {
+        "type": "object",
+        "description": "按类别记录未报告、无法判断或需要确认之处及来源"
+      }
+    }
+  }
+}

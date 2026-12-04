@@ -1,1 +1,2 @@
 https://github.com/edgeflyer/skills/tree/main/r10
+SKILL.md

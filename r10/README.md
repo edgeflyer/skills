@@ -1,54 +1,51 @@
-# r10 文献总结与结构化笔记（v2）
+# r10 文献总结与结构化笔记（v2.1.0）
 
-独立、精简、工程硬核的学术文献精读与多文献综合 Skill。严格遵循四大评价准则：**对得上**（忠实原文章节骨架）、**留得住**（发现绑定前提条件与局限）、**找得回**（细粒度定位锚点与逐字短引）、**用得上**（人机同源一致、三层声音分离、术语别名与后续问题清单）。
+独立、精炼、工程硬核的学术文献精读与多文献横向综合 Skill。紧扣**对得上**（原章节树与真实论证脉络）、**留得住**（5 大学科核查、五问卡片、前提条件与负结果）、**找得回**（格式原生锚点与逐字短引）、**用得上**（人机同源、三层声音分离、别名知识点与后续问题）四大准则。
 
-## 一、8 文件极简架构
+## 一、8 文件架构
 
-| 文件 | 职责与定位 |
+| 文件 | 核心职责 |
 |---|---|
-| `SKILL.md` | 核心方法论与执行手册：四模式自适应、体裁映射、三元组、锚点、三层声音与状态判定 |
-| `README.md` | 架构概览、两步命令行调用、环境变量路径覆盖与本地验收指南 |
-| `GITHUB_URL.txt` | 仓库源地址 |
-| `examples/end_to_end_example.md` | 完整双篇端到端示范：输入契约 → 工作台 → 结构化笔记 → 同源 `result.json` → 校验通过 |
-| `references/notes_rubric_and_patterns.md` | 单篇/多篇/核改结构模板、多格式锚点规范、三层声音对照表与 10 大高频陷阱 |
-| `references/self_eval_benchmark.md` | 本地同条件公平 A/B 对照方案、5 类评测场景、100 分盲评量表与回归核验清单 |
-| `scripts/extract_lit.py` | 只读文献提取与工作台构建器（仅写 `$WORK/lit_index.json` 与 `lit_workbench.md`） |
-| `scripts/verify_notes.py` | 严格只读契约与学术质量校验器（仅写 `$WORK/verify_report.json`，退出码 0/1） |
+| `SKILL.md` | 核心手册（v2.1.0）：四步闭环+早落盘规则、5 大学科核查、五问卡片、定量核查与原生锚点 |
+| `README.md` | 架构概览、4 份专职工作区说明、命令行覆盖与分级门禁说明 |
+| `GITHUB_URL.txt` | 公开仓库地址与入口文件（`https://github.com/edgeflyer/skills/tree/main/r10` 与 `SKILL.md`） |
+| `examples/end_to_end_example.md` | 完整端到端示范：早落盘半成品 → 终稿 `success`、多学科定量与双契约对照 |
+| `references/notes_rubric_and_patterns.md` | 5 大学科核查表、五问卡片、多篇横向对比矩阵与格式原生锚点规范 |
+| `references/self_eval_benchmark.md` | 同条件公平 A/B 对照协议、100 分盲评量表与正/警/负自动化回归矩阵 |
+| `scripts/extract_lit.py` | 只读抽取与 4 份工作区构建器（含 HTML/JATS XML 解析与独立图表汇总结算） |
+| `scripts/verify_notes.py` | 只读校验器：`depth <= 1` 顶层硬门禁、严格 JSON 与路径逃逸拦截、科研质量告警 |
 
-## 二、两步标准执行流程
+## 二、标准四步执行流程
 
-支持 `PYTHONDONTWRITEBYTECODE=1` 无字节码运行，默认路径支持环境变量与 CLI 参数双重覆盖：
-
-- `--input` / `CASE_INPUT_DIR`（默认 `/input`）
-- `--work` / `CASE_WORK_DIR`（默认 `/app/work`）
-- `--output` / `CASE_OUTPUT_DIR`（默认 `/app/output`）
+支持 `PYTHONDONTWRITEBYTECODE=1` 与环境变量（`CASE_INPUT_DIR`、`CASE_WORK_DIR`、`CASE_OUTPUT_DIR`）或 CLI 覆盖：
 
 ```bash
-# 第一步：只读提取文献并构建工作台（绝不触碰 $OUTPUT/result.json）
-PYTHONDONTWRITEBYTECODE=1 python3 scripts/extract_lit.py \
+# 1. 只读抽取 4 份专职工作区 + lit_index.json（绝不触碰 $OUTPUT）
+PYTHONDONTWRITEBYTECODE=1 python3 /skills/weekly-skill/scripts/extract_lit.py \
   --input /input --work /app/work --output /app/output
 
-# 第二步：模型精读 $WORK/lit_workbench.md 与原文后，直接写出交付笔记与 $OUTPUT/result.json
+# 2. 先写非空外置骨架或内联正文，再原子落盘 result.json（合规时先写 partial）
+# 3. 精读补全后定级终稿（未阻断主结论即 success，缺口入 uncertainty）
 
-# 第三步：严格只读验收（绝不修改 result.json 或笔记正文）
-PYTHONDONTWRITEBYTECODE=1 python3 scripts/verify_notes.py \
+# 4. 只读验收写入 $WORK/verify_report.json，并通读完整报告
+PYTHONDONTWRITEBYTECODE=1 python3 /skills/weekly-skill/scripts/verify_notes.py \
   --input /input --work /app/work --output /app/output
 ```
 
-若交付为外置笔记文件（如 `/app/output/notes.md`）且未在 `result.json` 路径字段中显式命名，可追加 `--notes /app/output/notes.md`。
+非沙箱目录执行可用技能根目录下同名脚本（同接口，无外置路径字段可加 `--notes`）。
 
-## 三、核心工程特性
+## 三、v2.1.0 核心工程特性
 
-1. **只读零副作用**：两脚本绝不新建、改写、重排或删除 `$OUTPUT/result.json` 及已有笔记文件。
-2. **全格式抽取**：PDF（`fitz` → `pdfplumber` → `pdftotext` 级联 + 页眉页脚剥离 + 扫描页告警）、MD/TXT/TeX、CSV/TSV、JSON/JSONL、BibTeX 与 DOCX（标准库 `zipfile` + `xml.etree.ElementTree`）。
-3. **契约深度解析**：兼容 JSON Schema（`properties`/`required`/`allOf`/`enum`/`const`）与 `direct_fields`/`output_fields`/`fields`/`schema`，过滤 `format`、`file`、`title`、`description`、`examples` 等元信息键。
-4. **分层门禁**：
-   - **硬阻断 `errors[]`（退出码 1）**：`result.json` 缺失/坏 JSON、`case_id` 缺失或不一致、契约必填/类型/`enum` 违背、声明文件缺失或空文件、乱码、未闭合围栏、LaTeX 环境错配。
-   - **非阻断 `warnings[]`（退出码 0）**：六要素覆盖、章节顺序对齐、前提条件绑定、三层声音分离、引文与页码回查、智能数字核查（放行一步派生与常规舍入）、多篇横向综合检查。
+1. **4 份专职工作区 + `lit_index.json`（及 `verify_report.json`）**：
+   - `contract_summary.json`：解包 `case_id`、`output_contract` 顶层字段与 `companion_files`，过滤元信息键。
+   - `paper_outline.json`：恢复原章节树与唯一节 ID（`S1:s001`），过滤页眉页脚、目录重影与参考文献子条目。
+   - `clean_paper.md`：去噪后附原生锚点（`[S1 p.3, ¶2]`、`[S2 L10-18]`、`[S3 #p12]`、`[S4 /sections/0]`；默认 80k 截断，余部见 `lit_index.json`）。
+   - `tables_and_figures.md`：汇总 PDF/MD/CSV/DOCX/HTML/JATS XML 表格、脚注、前 80 题注与前 100 数字行，截断余项见 `lit_index.json`。
+2. **严格 `depth <= 1` 顶层硬门禁**：
+   - **硬阻断 `errors[]`（退出码 1）**：`result.json` 缺失、非法 JSON、重复键、`NaN`/`Infinity`/`1e999`、根非对象、`case_id` 异常、顶层契约违背（兼容 `uncertainty` 为数组或对象）、交付文件越界/缺失/为空、乱码与代码围栏/LaTeX 错配。
+   - **非阻断 `warnings[]`（退出码 0）**：全部 `depth > 1` 嵌套字段细节，以及章节对齐、五问卡片、前提绑定、三层声音、分源页码与 `closest_snippet` 回查、数字核查与对比矩阵检查。
 
 ## 四、本地单元测试
-
-在包外测试目录运行全量单元测试（无 `__pycache__` 污染）：
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest ../_tests/test_r10_v2.py -v
