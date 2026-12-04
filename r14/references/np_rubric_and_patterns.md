@@ -22,7 +22,7 @@
 
 ## 二、推荐受控关系词表与领域扩展规范
 
-运行 `python3 scripts/np_export.py --dump-vocab` 可输出完整受控词表 JSON：
+运行 `python3 /skills/weekly-skill/scripts/np_export.py --dump-vocab` 可输出完整 34 词受控词表 JSON：
 
 | 语义类别 | 推荐关系谓词（`predicate`） | 典型适用场景 |
 |---|---|---|
@@ -49,7 +49,7 @@
 | | `"hypothesized"` | 尚未经本文实验检验的假说或机制猜想 |
 
 ### 关键校验规则
-1. **严禁双重否定**：`no_significant_effect_on`、`no_significant_difference_from`、`fails_to_improve` 等自带否定语义的谓词**绝不能**搭配 `polarity="negative"`。推荐统一写为：**正向谓词（如 `affects`）+ `polarity="negative"` + `is_null_result=true`**，或否定谓词 + `polarity="positive"` + `is_null_result=true`；两者导出时均只生成重化 `rdf:Statement`。
+1. **严禁双重否定**：`no_significant_effect_on`、`no_significant_difference_from`、`fails_to_improve` 等自带否定语义的谓词**绝不能**搭配 `polarity="negative"`。推荐统一写为：**正向谓词（如 `affects`）+ `polarity="negative"` + `is_null_result=true`**，或否定谓词 + `polarity="positive"` + `is_null_result=true`；理论反例等实质证伪须显式写 `polarity="negative"` + `is_null_result=false`。三者导出时均生成重化 `rdf:Statement`。
 2. **未检出差异 ≠ 等效**：$p = 0.48$ 未拒绝零假设不等于 `equivalent_to`；仅当原文明确开展 Equivalence / Non-inferiority Test（如 TOST）时方可使用 `equivalent_to`。
 
 ---
