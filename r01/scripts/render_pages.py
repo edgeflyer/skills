@@ -52,19 +52,38 @@ def count_pages(pdf):
     return int(match[1]) if match else None
 
 
-def poppler_render(command, pdf, ranges, dpi, out_dir):
+def poppler_render(command, pdf, ranges, dpi, out_dir, is_cairo=False):
     result = []
     deadline = time.monotonic() + 24
     with tempfile.TemporaryDirectory(dir=out_dir) as directory:
         for start, end in ranges:
             prefix = Path(directory) / "page"
-            subprocess.run([command, "-f", str(start), "-l", str(end), "-r", str(dpi),
-                            "-png", str(pdf), str(prefix)],
-                           capture_output=True, check=True, timeout=max(0.1, deadline - time.monotonic()))
-            for path in prefix.parent.glob("page-*.png"):
+            cmd = [command, "-png", "-r", str(dpi), "-f", str(start), "-l", str(end), str(pdf), str(prefix)] if is_cairo \
+                else [command, "-f", str(start), "-l", str(end), "-r", str(dpi), "-png", str(pdf), str(prefix)]
+            subprocess.run(cmd, capture_output=True, check=True, timeout=max(0.1, deadline - time.monotonic()))
+            for path in sorted(prefix.parent.glob("page-*.png")):
                 number = int(path.stem.split("-")[-1])
                 destination = out_dir / "page-{:03d}.png".format(number)
                 os.replace(path, destination)
+                result.append((number, destination))
+    return [path for _, path in sorted(result)]
+
+
+def gs_render(command, pdf, numbers, dpi, out_dir):
+    result = []
+    deadline = time.monotonic() + 24
+    with tempfile.TemporaryDirectory(dir=out_dir) as directory:
+        for number in numbers:
+            tmp = Path(directory) / "page-{:03d}.png".format(number)
+            subprocess.run(
+                [command, "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m",
+                 "-r{}".format(dpi), "-dFirstPage={}".format(number), "-dLastPage={}".format(number),
+                 "-sOutputFile={}".format(tmp), str(pdf)],
+                capture_output=True, check=True, timeout=max(0.1, deadline - time.monotonic()),
+            )
+            if tmp.is_file():
+                destination = out_dir / "page-{:03d}.png".format(number)
+                os.replace(tmp, destination)
                 result.append((number, destination))
     return [path for _, path in sorted(result)]
 
@@ -94,6 +113,7 @@ def main():
     parser.add_argument("pdf", type=Path)
     parser.add_argument("--pages", type=page_ranges)
     parser.add_argument("--dpi", type=int, default=110)
+    parser.add_argument("--backend", choices=("auto", "fitz", "pdftoppm", "pdftocairo", "gs"), default="auto")
     parser.add_argument("--out-dir", type=Path,
                         default=Path(os.getenv("CASE_WORK_DIR", "/app/work")) / "r01/rendered")
     args = parser.parse_args()
@@ -102,30 +122,75 @@ def main():
     if not args.pdf.is_file():
         parser.error("找不到输入文件 {}".format(args.pdf))
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    if fitz is not None:
-        paths = []
-        with fitz.open(str(args.pdf)) as pdf:
-            numbers = selected_pages(args.pages, len(pdf), parser) if args.pages else range(1, min(10, len(pdf)) + 1)
-            for number in numbers:
-                path = args.out_dir / "page-{:03d}.png".format(number)
-                with tempfile.TemporaryDirectory(dir=args.out_dir) as directory:
-                    temporary = Path(directory) / path.name
-                    scale = args.dpi / 72
-                    pdf[number - 1].get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False).save(str(temporary))
-                    os.replace(temporary, path)
-                paths.append(path)
-    else:
-        command = shutil.which("pdftoppm")
-        if command is None:
-            print("缺少 PyMuPDF 和 pdftoppm，渲染 0 页")
-            return
-        total = count_pages(args.pdf.resolve())
-        if total is None:
-            ranges = union_ranges(args.pages) if args.pages else [(1, 10)]
-        else:
-            numbers = selected_pages(args.pages, total, parser) if args.pages else range(1, min(10, total) + 1)
-            ranges = consecutive_ranges(numbers)
-        paths = poppler_render(command, args.pdf.resolve(), ranges, args.dpi, args.out_dir)
+    pdf_resolved = args.pdf.resolve()
+    backends = ["fitz", "pdftoppm", "pdftocairo", "gs"] if args.backend == "auto" else [args.backend]
+    paths = []
+    rendered = False
+    last_err = None
+
+    for be in backends:
+        if be == "fitz" and fitz is not None:
+            try:
+                with fitz.open(str(args.pdf)) as pdf:
+                    numbers = selected_pages(args.pages, len(pdf), parser) if args.pages else range(1, min(10, len(pdf)) + 1)
+                    for number in numbers:
+                        path = args.out_dir / "page-{:03d}.png".format(number)
+                        with tempfile.TemporaryDirectory(dir=args.out_dir) as directory:
+                            temporary = Path(directory) / path.name
+                            scale = args.dpi / 72
+                            pdf[number - 1].get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False).save(str(temporary))
+                            os.replace(temporary, path)
+                        paths.append(path)
+                rendered = True
+                break
+            except Exception as exc:
+                last_err = exc
+                continue
+        elif be in ("pdftoppm", "pdftocairo"):
+            command = shutil.which(be)
+            if command is None:
+                continue
+            try:
+                total = count_pages(pdf_resolved)
+            except Exception:
+                total = None
+            if total is None:
+                ranges = union_ranges(args.pages) if args.pages else [(1, 10)]
+            else:
+                numbers = selected_pages(args.pages, total, parser) if args.pages else range(1, min(10, total) + 1)
+                ranges = consecutive_ranges(numbers)
+            try:
+                paths = poppler_render(command, pdf_resolved, ranges, args.dpi, args.out_dir, is_cairo=(be == "pdftocairo"))
+                rendered = True
+                break
+            except Exception as exc:
+                last_err = exc
+                continue
+        elif be == "gs":
+            command = shutil.which("gs")
+            if command is None:
+                continue
+            try:
+                total = count_pages(pdf_resolved)
+            except Exception:
+                total = None
+            if total is None:
+                numbers = sorted({p for s, e in (args.pages or [(1, 10)]) for p in range(s, e + 1)})
+            else:
+                numbers = list(selected_pages(args.pages, total, parser) if args.pages else range(1, min(10, total) + 1))
+            try:
+                paths = gs_render(command, pdf_resolved, numbers, args.dpi, args.out_dir)
+                rendered = True
+                break
+            except Exception as exc:
+                last_err = exc
+                continue
+
+    if not rendered:
+        if last_err is not None and args.backend != "auto":
+            raise last_err
+        print("缺少 PyMuPDF、pdftoppm、pdftocairo 和 gs，渲染 0 页")
+        return
     limit = 19 if len(paths) > 20 else 20
     for path in paths[:limit]:
         print(path)
