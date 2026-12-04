@@ -1,83 +1,75 @@
-# Translation Rubric, Domain Patterns & Anti-Pitfall Handbook (r03)
+# 科研文献翻译细则、句式重构表与校验映射手册（r03 v2.1.0）
 
-Reference guide for domain-specific terminology choices, keep-original conventions, bilingual syntax restructuring, and automated verification alignment.
+本手册汇总跨学科术语消歧、命名保留矩阵、公式与表格单元格细则、八类去机翻腔句式重构模式及校验码处置表。
 
 ---
 
-## 1. Cross-Discipline Terminology & Polysemy Rules
+## 一、多学科高频术语与多义词陷阱表
 
-Lock the domain-appropriate sense before batch translation, and log genuine contextual shifts under `glossary.exceptions`:
+在 `/app/work/glossary.json` 锁定本学科名词义项；若同篇出现动词或跨学科义项，务必在 `exceptions` 登记 `seg_id` 与原因：
 
-| Term | AI / ML Sense | Bio / Med Sense | Physics / Eng Sense | General / Verb Trap (Log Exception) |
+| 原词 | AI / 计算机义 | 生物医学义 | 物理 / 工程义 | 常见多义陷阱（须记 `exceptions`） |
 |---|---|---|---|---|
-| `robustness` | 鲁棒性 / 稳健性 (pick 1!) | 稳健性 / 抗干扰能力 | 稳定性 / 鲁棒性 | Do not alternate between 鲁棒性 & 健壮性 |
-| `resolution` | 分辨率 | 分辨率 / 消退 (inflammation) | 分辨率 | “解决方案 / 决议” in policy text |
-| `sensitivity` | 敏感度 / 灵敏度 | 灵敏度 (TPR) | 灵敏度 | “敏感性” in social science |
-| `control` | 控制 / 对照 | 对照组 (control group) | 控制律 | Verb `control for` -> “控制混杂因素” |
-| `express` | 表达 / 显式 | 表达 (gene expression) | 表达 | `expressly` -> “明确地” |
-| `reach` | 达到 (verb) | — | 河段 (hydrology noun) | Noun vs verb within same paper |
-| `agent` | 智能体 (LLM agent) | 制剂 / 病原体 (causative agent) | 作用剂 | `funding agency` ≠ 智能体 |
-| `yield` | 产生 / 得到 | 产率 / 产出 | 屈服 (yield stress) | Never confuse 屈服强度 vs 产率 |
-| `bias` | 偏置 (math) / 偏见 (fairness) | 偏倚 (epidemiology) | 偏置电压 | Lock per section if dual-sense |
+| `robustness` | 鲁棒性 / 稳健性（全篇择一） | 稳健性 / 抗干扰性 | 稳定性 / 鲁棒性 | 切勿混用“鲁棒性”与“健壮性” |
+| `resolution` | 分辨率 | 分辨率 /（炎症）消退 | 分辨率 / 解析度 | 讨论中作“解决 / 决议” |
+| `sensitivity` | 敏感度 / 灵敏度 | 灵敏度（真阳性率） | 灵敏度 | 社科文本常译“敏感性” |
+| `control` | 控制 / 对照 | 对照组 | 控制律 | `control for` → “控制混杂因素” |
+| `express` | 表达 / 显式 | （基因）表达 | 表达 | 副词 `expressly` → “明确地” |
+| `reach` | 达到（动词） | — | 河段（水文名词） | 同篇兼有“河段”与动词“达到” |
+| `agent` | 智能体 | 制剂 / 病原体 | 作用剂 / 介质 | `funding agency` 是“资助机构” |
+| `yield` | 产生 / 得到 | 产率 / 产出 | 屈服（`yield stress`） | 不可混淆“屈服强度”与“产率” |
+| `bias` | 偏置（数学）/ 偏见 | 偏倚（流行病学） | 偏置电压 | 双义并存时按节在 `note` 注明 |
 
 ---
 
-## 2. Keep-Original Decision Matrix
+## 二、实体与符号原样保留矩阵（`keep_original`）
 
-| Entity Type | Policy | Example | Formatting Rule |
+| 实体类别 | 策略 | 示例 | 格式要求 |
 |---|---|---|---|
-| Neural / Statistical Models | Keep original | `BERT-large`, `XGBoost`, `ResNet-50` | Exact capitalization & hyphenation |
-| Datasets & Corpora | Keep original | `ImageNet-1K`, `MIMIC-III`, `WMT-22` | Never translate dataset proper names |
-| Benchmark Metrics | Keep original | `BLEU-4`, `AUROC`, `F1`, `RMSE`, `p95` | Keep units (`ms`, `GFLOPs`) unspaced/exact |
-| Variables & Equations | Keep original | `$L_{\text{KL}}$`, `$\alpha = 0.05$` | Never translate subscripts unless prose |
-| Code / CLI / Config Keys | Keep original | `` `learning_rate=3e-4` ``, `--fp16` | Wrap in backticks identically |
-| Standard Physical Units | Keep SI symbol | `12.5 mg/kg`, `37 °C`, `4.2 GPa` | Avoid converting `kg` -> `千克` mid-formula |
-| Classical Concepts (First Mention) | Translate + parenthetical | `因果推断（Causal Inference）` | Drop parenthetical after first mention |
+| 模型与架构 | 原样保留 | `Transformer`、`ResNet-50`、`RoBERTa-large`、`XGBoost` | 大小写、连字符、版本号零改动 |
+| 数据集与基准 | 原样保留 | `ImageNet-1K`、`MIMIC-IV`、`GLUE`、`MMLU`、`WMT-22` | 不译专有基准名称 |
+| 指标与统计量 | 原样保留 | `BLEU-4`、`ROUGE-L`、`AUROC`、`F1`、`RMSE`、`p95` | 单位 `ms`、`GFLOPs` 原样保留 |
+| 公式与算子 | 占位/原样 | `$\mathcal{L}_{\text{KL}}$`、`$\alpha = 0.05$`、`softmax` | 字符级零改动 |
+| 代码与参数 | 原样保留 | `` `learning_rate=3e-4` ``、`--fp16`、`forward()` | 保留反引号与符号 |
+| SI 物理单位 | 保留国际符号 | `12.5 mg/kg`、`37 °C`、`4.2 GPa`、`m⁻²`、`hour⁻¹` | 禁止擅自换算或拆散幂次 |
+| 核心概念首现 | 译名+英文 | `因果推断（Causal Inference, CI）` | 首现后全文统一简称 |
 
 ---
 
-## 3. Eight High-Frequency EN <-> ZH Academic Syntax Patterns
+## 三、公式与表格单元格翻译规范
 
-### Pattern 1: Nested Post-Modifying Relative Clauses (EN -> ZH)
-- **Trap**: Putting 30-word `which/that` modifiers before the Chinese noun (“……的……的……的结果”).
-- **Fix**: Split at the comma or pivot with “该/其中/这一”:
-  - EN: `We adopt a sparse attention kernel, which reduces memory complexity from O(N^2) to O(N log N) without degrading perplexity.`
-  - ZH: `我们采用稀疏注意力核（sparse attention kernel），该设计在不损害困惑度（perplexity）的前提下，将显存复杂度从 O(N^2) 降至 O(N log N)。`
-
-### Pattern 2: Abstract Nominalization & Dummy Subjects (EN -> ZH)
-- **Trap**: `It is observed that an improvement in calibration occurs...` -> “被观察到校准的改善发生……”
-- **Fix**: Restore concrete subject and verb: `实验观察到，模型校准度显著提升……`
-
-### Pattern 3: `While` / `Whereas` Concession vs. Contrast (EN -> ZH)
-- Distinguish temporal (`当……时`), contrastive (`而……则……`), and concessive (`尽管……但……`) uses by checking the main-clause polarity. Never translate contrastive `whereas` as “当……的时候”.
-
-### Pattern 4: Passive Voice with Implicit Agent (EN -> ZH)
-- **Trap**: Overusing “被” (`Samples were centrifuged...` -> “样本被离心了”).
-- **Fix**: Use topic-first structure: `样本经离心处理后……` or `采用……对样本进行离心`.
-
-### Pattern 5: Partial & Double Negation (EN -> ZH)
-- `not A because B` -> “并非因为 B 才 A”（verify negation scope!）
-- `cannot be ruled out` -> “尚不能排除”
-- `not uncommon` -> “并不少见”（do not simplify away nuance if strength matters）
-
-### Pattern 6: Conditional & Boundary Clauses (EN -> ZH)
-- Front-load preconditions: `provided that X holds` -> `前提是 X 成立`；`at the cost of Y` -> `以牺牲 Y 为代价`；`up to 15%` -> `最高可达 15%`（never “达到 15%”）.
-
-### Pattern 7: Chinese Topic-Comment Chain (ZH -> EN)
-- **Trap**: Run-on English comma splices mirroring Chinese parataxis.
-- **Fix**: Identify the logical relation (causal, sequential, concessive) and connect with explicit subordinators (`Because…`, `Subsequently,…`, `Although…`) or participial clauses.
-
-### Pattern 8: Chinese Verb-Object Strings & Redundant Modifiers (ZH -> EN)
-- Compress “进行了深入的分析并取得了较好的效果” -> `conducted a systematic analysis and achieved consistent gains` (avoid empty `better results` without a comparison baseline!).
+1. **公式保护**：行内与独立公式在 `mask.py` 中替换为 `⟦M1⟧`，翻译时仅调整其在汉语句式中的语序（如“由式 ⟦M1⟧ 可得……”），不得拆改令牌；`translate: false` 的独立公式段由 `assemble.py` 自动保留原文。
+2. **表格红线（对应 `trans_check.check_table`）**：
+   - 译文表格行列数与分隔行 `| --- |` 须与原文 100% 一致（否则报 `TABLE_SHAPE_MISMATCH`）。
+   - 缺失值标记 `—`、`–`、`N/A`、`NA`、`ND`、`n.d.`、`NR`、`nil` 绝不可补成数字（否则报 `TABLE_CELL_CHANGED`）。
+   - 纯数字与符号格（`0.748`、`+22.2%`、`±0.03`）原样保留；表头与文字单元格须译出，不可整表照抄（否则报 `TABLE_NOT_TRANSLATED`）。
 
 ---
 
-## 4. Mapping the Four Pillars to `trans_verify.py` Checks
+## 四、八类“去机翻腔”中英文句式重构模式
 
-| Pillar | What `trans_verify.py` Inspects | Warning / Error Code | Remedy |
-|---|---|---|---|
-| Contract & Integrity | JSON schema, `case_id`, required fields, non-empty files, UTF-8, code fences, `\begin/\end` | `CONTRACT_*`, `DELIVERABLE_*`, `GARBLED_TEXT`, `UNCLOSED_CODE_FENCE`, `LATEX_ENV_MISMATCH` *(Exit 1)* | Fix missing fields, broken paths, or unclosed environments immediately |
-| 术语稳 | Glossary terms applied across aligned `Pxxx` units (respecting `exceptions`) | `TERM_INCONSISTENCY` *(Exit 0)* | Unify split renderings or document POS exception |
-| 段落全 | `P001..PNNN` coverage, empty translations, duplicate IDs, verbatim untranslated prose | `MISSING_PARAGRAPHS`, `EMPTY_PARAGRAPH_TRANSLATION`, `DUPLICATE_PARAGRAPH`, `UNTRANSLATED_BLOCK` *(Exit 0)* | Translate omitted/verbatim paragraphs and restore missing markers |
-| 关系准 | Numbers, units, p-values, math formulas, citations, fig/tab refs, URLs/DOIs, negation & hedging cues | `NUMBER_MISSING`, `FORMULA_MISSING`, `CITATION_MISSING`, `FIG_TABLE_REF_MISSING`, `URL_DOI_MISSING`, `NEGATION_MAYBE_LOST`, `HEDGING_MAYBE_SHIFTED` *(Exit 0)* | Re-check the flagged `pid`; restore dropped anchors or log verified false positives in `review_items` |
-| 可核验 | Scanned/unreadable PDF pages acknowledged in `uncertainty` or `review_items` | `UNREADABLE_PAGES_UNACKNOWLEDGED` *(Exit 0)* | Explicitly cite unreadable page numbers in `uncertainty` |
+1. **嵌套定语拆分（EN→ZH）**：把逗号后的长 `which/that` 从句拆为“该设计…… / 其中……”顺承分句，避免“……的……的……的结果”。
+   - EN: `We adopt a sparse kernel, which cuts memory from O(N^2) to O(N log N) without hurting perplexity.`
+   - ZH: `我们采用稀疏核，该设计在不损害困惑度的前提下，将显存复杂度从 O(N^2) 降至 O(N log N)。`
+2. **抽象名词化动（EN→ZH）**：`It was observed that an enhancement occurred...` → `实验观察到，性能显著提升……`。
+3. **`While` / `Whereas` 辨析（EN→ZH）**：区分时间同步（“当……时”）、对比（“而……则……”）与让步（“尽管……但……”）。
+4. **被动去“被”字（EN→ZH）**：`Samples were centrifuged at 3000 rpm...` → `样本在 3000 rpm 下离心处理后……`。
+5. **部分与双重否定（EN→ZH）**：`not A because B` 核查作用域（“并非因为 B 才 A”）；`cannot be ruled out` → “尚不能排除”。
+6. **前提与上限前置（EN→ZH）**：`provided that X holds` → “前提是 X 成立……”；`up to 15%` → “最高可达 15%”。
+7. **意合流水句显性连接（ZH→EN）**：将汉语逗号粘连改写为 `Because…`、`Whereas…`、`Subsequently,…` 或分词从句。
+8. **学术动宾精准化（ZH→EN）**：把“取得了较好效果”升级为 `achieved consistent gains over the baseline`。
+
+---
+
+## 五、校验码与处置速查（`trans_verify.py`）
+
+| 级别 | 校验码 | 原因与修复策略 |
+|---|---|---|
+| **硬错误 (Exit 1)** | `RESULT_INVALID_JSON` / `RESULT_DUPLICATE_KEY` / `RESULT_NON_FINITE_NUMBER` | JSON 语法错、重复键或 `NaN`/`Infinity`；用标准 JSON 重序列化 |
+| **硬错误 (Exit 1)** | `CONTRACT_REQUIRED_MISSING` / `CONTRACT_TYPE_MISMATCH` / `CONTRACT_ENUM_VIOLATION` / `CASE_ID_MISMATCH` | 顶层（`depth <= 1`）必填字段、类型、枚举或 `case_id` 违约；对照 `contract_summary.json` |
+| **硬错误 (Exit 1)** | `DELIVERABLE_PATH_ESCAPE` / `DELIVERABLE_MISSING` / `DELIVERABLE_EMPTY` | 声明文件越界出 `/app/output`、不存在或为空；修正路径并写实内容 |
+| **硬错误 (Exit 1)** | `GARBLED_TEXT` / `UNCLOSED_CODE_FENCE` / `LATEX_ENV_MISMATCH` / `RESIDUAL_PLACEHOLDER` | 乱码、未闭合围栏、`\begin/\end` 错配或残留 `⟦M1⟧`/`[[EQ_1]]`；先还原再修复 |
+| **告警 (Exit 0)** | `CONTRACT_NESTED_*` (`depth > 1`) | 嵌套子项问题（不阻断退出码，按需规范） |
+| **告警 (Exit 0)** | `MISSING_PARAGRAPHS` / `DUPLICATE_PARAGRAPH` / `UNTRANSLATED_BLOCK` | 漏段、重段或整段照抄未译 |
+| **告警 (Exit 0)** | `TERM_INCONSISTENCY` / `TABLE_*` / `NUMBER_MISSING` / `CITATION_MISSING` | 术语分裂、表格变动、数字或引文遗漏 |
+| **告警 (Exit 0)** | `NEGATION_MAYBE_LOST` / `HEDGING_MAYBE_SHIFTED` / `UNREADABLE_PAGES_UNACKNOWLEDGED` | 疑似丢否定/限定或未在 `uncertainty` 登记扫描页 |

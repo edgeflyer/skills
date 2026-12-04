@@ -1,0 +1,197 @@
+{
+  "doi": "10.5555/str22.2024.017",
+  "title": "Seasonal reconstruction of daily stream temperature during monitoring interruptions",
+  "authors": [
+    "Nadia Perrin",
+    "Derek S. Yeung",
+    "Lukas M. Frei"
+  ],
+  "paragraphs": [
+    {
+      "source_id": "primary",
+      "paragraph_id": "p-0001",
+      "section": "Abstract",
+      "text": "Local agencies regularly use annual temperature series to screen stream reaches for summer thermal stress, but interruptions in logger records complicate comparisons across years. We evaluated two simple ways of reconstructing missing daily means: a station-specific harmonic regression and linear interpolation between the observed days bordering a gap. We evaluated both methods on a fixed reference split and on short summer gaps imposed on complete field records from a separate monitoring network. Harmonic regression returned lower pooled root mean square error on the reference benchmark in our run. The field comparison also favoured harmonic regression over the gaps we examined. The field and reference comparisons were designed to answer different operational questions, since their gap lengths, station networks and seasons differed."
+    },
+    {
+      "source_id": "primary",
+      "paragraph_id": "p-0002",
+      "section": "Introduction",
+      "text": "Small stream monitoring networks often have enough observations to characterize seasonal cycles but lack a uniform strategy for recovering missing days. Battery replacement and logger retrieval are normally scheduled to avoid high flows, and a delayed visit can create a gap quite different from a short interruption in a station that telemeters its readings. Calendar summaries may exclude incomplete months, which is reasonable when coverage is very low, but consistently excluding midsummer blocks can change which sites contribute to a comparison. Reconstructing an individual daily value is a less ambitious task than estimating extreme temperature or identifying the cause of a missing record. Our analysis is restricted to the daily reconstruction problem."
+    },
+    {
+      "source_id": "primary",
+      "paragraph_id": "p-0003",
+      "section": "Introduction",
+      "text": "Interpolation is a frequent default because it uses the observations immediately before and after an interruption. For a slowly changing reach, the adjacent values can provide a useful local estimate without requiring a multi-year record. A periodic regression, in contrast, uses the seasonal ordering of days and can be evaluated even if the temperatures near a gap are unrepresentative of the seasonal mean. It can also miss local weather responses or shifts following a restoration intervention. These features are reasons to compare the two procedures under a specified masking protocol. Both can be run on ordinary station tables, which makes them practical baselines for agencies with no concurrent meteorological feed."
+    },
+    {
+      "source_id": "primary",
+      "paragraph_id": "p-0004",
+      "section": "Introduction",
+      "text": "We used a common reference release to give the main comparison fixed target days and a published scoring rule. We also assessed a municipal collection for which the most frequent maintenance request involved a few missing summer days. Inclusion of both collections makes it possible to separate the reproducibility question posed by the fixed reference from the decision facing a particular network. The field analysis did not attempt to mirror the distribution of reference gaps. Instead, it reflects which parts of the municipal record can be checked against independent observations of the daily mean."
+    },
+    {
+      "source_id": "primary",
+      "paragraph_id": "p-0005",
+      "section": "Methods",
+      "text": "The benchmark data were StreamTemp Reference 2022, release 1.1 (STR22-R1.1), abbreviated here as STR22 v1.1. This release contains daily mean water temperatures at 12 reference stations. We used the supplied block-04 split exactly as distributed. Temperatures from 2013–2018 were used for fitting, and the 2019–2020 test period contained 24 masked seven-day gaps, one per test year at each station. A Boolean mask shipped with the release identified the 168 station-days to be scored. We retained all masked dates and used the release scoring script with its default weights. The gaps were all internal to runs of available daily means, so each one was bracketed by retained observations."
+    },
+    {
+      "source_id": "primary",
+      "paragraph_id": "p-0006",
+      "section": "Methods",
+      "text": "Harmonic regression (HR) was fitted by ordinary least squares separately for each station, with an intercept and the annual sine and cosine terms supplied in the release calendar. The fit used only observed days in the distributed training period. The fitted calendar terms were evaluated on the missing dates without adjustment for the temperatures adjacent to the block. For linear interpolation (LI), we assigned a straight-line trajectory between the nearest retained daily means before and after the gap. The interpolation used the bracketing observations in the test period, as allowed by the benchmark protocol. Neither procedure used meteorological predictors or temperatures from another station."
+    },
+    {
+      "source_id": "primary",
+      "paragraph_id": "p-0007",
+      "section": "Methods",
+      "text": "We report pooled root mean square error (RMSE, °C) over the 168 masked station-days of block-04. Every scored station-day contributed one squared prediction error. The square root was applied after averaging those errors across the entire mask. Smaller values are preferable for this metric. We did not first compute a station-level root mean square error and then average it, since that operation would give a different comparison. We retained full precision for scoring and rounded the reported values to two decimal places. The reference comparison is descriptive because the supplied mask is fixed and the within-gap errors are dependent."
+    },
+    {
+      "source_id": "primary",
+      "paragraph_id": "p-0008",
+      "section": "Methods",
+      "text": "For the municipal application, we used the Northbank Creek summer logger collection (NC-FIELD/2021-r2), called the field series in our logs. The collection covers eight shaded and partly shaded monitoring stations. Submersible loggers recorded at 15-minute intervals, and the agency distributed validated daily means after reviewing service and stage records. We used complete June–August 2019–2020 sequences to fit the seasonal regressions and complete June–August 2021 sequences to create validation blocks. We selected two internal three-day blocks per station, for 48 masked station-days. Adjacent observed days were available for interpolation, and the same days were scored for both methods. These local observations did not contribute to STR22."
+    },
+    {
+      "source_id": "primary",
+      "paragraph_id": "p-0009",
+      "section": "Methods",
+      "text": "On the field series we again scored pooled RMSE in degrees Celsius, now over the 48 withheld station-days. Because only summer records had passed the municipal validation process in all three years, the seasonal fit used only summer days for the local evaluation. We left the rest of the local calendar unevaluated. Field error was calculated against the validated daily means, not against a second instrument installed at the same site. The original agency records included a service flag for visits with replacement loggers. We did not use those flagged dates as validation targets because the short overlap between instruments made the daily mean difficult to interpret."
+    },
+    {
+      "source_id": "primary",
+      "paragraph_id": "p-0010",
+      "section": "Methods",
+      "text": "For the municipal export, each row contained a station code, a local calendar date and a validated mean. We matched masked dates using the station code and date together because combining records by date alone would pair measurements from different reaches. We used the release calendar for the reference analysis and the municipal calendar for the local analysis. At each site, the observations on either side of an imposed gap were left in the input. The original daily means within the gap were retained in a separate scoring table, along with a mask identifier, so that the same target set could be used for both reconstruction procedures."
+    },
+    {
+      "source_id": "primary",
+      "paragraph_id": "p-0011",
+      "section": "Results",
+      "text": "On STR22 v1.1, using block-04, HR achieved a pooled RMSE of 0.74 °C and LI achieved 0.91 °C across the 168 masked station-days. Harmonic regression therefore had lower pooled RMSE than linear interpolation in the reference comparison. We report the direction of the point-estimate contrast without treating the 168 errors as independent replicates. The reference aggregate refers only to the released mask; we did not substitute easier gaps for dates with larger residuals. Both methods generated predictions for the entire test mask, so a change in the denominator does not explain the difference reported within this run."
+    },
+    {
+      "source_id": "primary",
+      "paragraph_id": "p-0012",
+      "section": "Results",
+      "text": "On the Northbank Creek field series, pooled RMSE was 0.64 °C for HR and 0.79 °C for LI over the three-day blocks. The station ordering by error was less stable than the pooled comparison. At several sites, replacing one block with another nearby block would have changed whether the station appeared among the better reconstructed records. We therefore base the local comparison on the predetermined set of blocks. The low errors at a shaded upstream station are consistent with small day-to-day changes there, but the masking exercise was not designed to estimate an independent effect of canopy cover."
+    },
+    {
+      "source_id": "primary",
+      "paragraph_id": "p-0013",
+      "section": "Discussion",
+      "text": "A periodic fit can be useful where a gap is long enough to cross a seasonal transition, although the benefit may depend on the location of the gap and the consistency of past years. Adjacent values used by interpolation may both come from days with transient weather. Our analysis did not classify weather at the bracket dates, so it cannot identify that process as the cause of the reference difference. Short summer interruptions pose another problem: the dates suitable for an artificial mask occur in already complete monitoring periods. Real outages can coincide with maintenance, unusually high water or a sensor relocation, so artificial masking alone cannot guarantee accuracy on an outage of unknown origin."
+    },
+    {
+      "source_id": "primary",
+      "paragraph_id": "p-0014",
+      "section": "Discussion",
+      "text": "The station-day predictions and an executable snapshot of our fitted models were not deposited with the manuscript. The split name and metric describe what we intended to reproduce and make the aggregate comparison identifiable, but the published summaries do not permit an independent audit of individual predictions. We would distinguish a comparison of published scores on the declared split from a fresh comparison under a unified implementation. For the local network, our estimates apply to daily means in the monitoring season and do not support reconstruction of hourly maxima. An operational deployment would also need procedures for identifying gaps with no reliable values on either side."
+    },
+    {
+      "source_id": "primary",
+      "paragraph_id": "p-0015",
+      "section": "Conclusions",
+      "text": "Under the benchmark protocol reported here, the station-specific harmonic fit had lower pooled daily reconstruction error than straight-line interpolation. A separate municipal trial supported its use as a candidate for summer gaps with three missing days. We recommend that maintenance logs be retained alongside reconstructed values so that predictions based on masking can be distinguished from observations. Future evaluations should publish the station-day predictions and test the effects of losing the observations that bracket a gap."
+    },
+    {
+      "source_id": "secondary",
+      "paragraph_id": "abs-p1",
+      "section": "Abstract",
+      "text": "Temperature records from spring-fed tributaries often have flat daily trajectories interrupted by short gaps in acquisition. We compared linear interpolation and harmonic regression for reconstructing missing daily means. The first comparison used the distributed reference benchmark and its prescribed scoring mask. The second used a separate regional logger collection with isolated missing days imposed on cool-season records. On the reference benchmark, interpolation had the lower pooled error in degrees Celsius. Interpolation also gave a lower median absolute error on the regional collection. The comparisons address missing daily means at sites with observations on both sides of the gap. They provide no evaluation of reconstruction at the beginning or end of an unbracketed record."
+    },
+    {
+      "source_id": "secondary",
+      "paragraph_id": "sec1-p1",
+      "section": "Introduction",
+      "text": "Groundwater inputs can reduce the amplitude of seasonal temperature variation in headwater channels. The amount of buffering differs even between nearby stream reaches, depending on how the channel intersects the groundwater system and on the distance between the logger and a discharge point. Those local differences matter when a monitoring programme needs to compare winter records from a group of springs. A single missing day can matter for a weekly summary without justifying a more elaborate modelling effort. The monitoring teams that supplied our records asked whether a rule based on the two surrounding observations would be adequate for such gaps."
+    },
+    {
+      "source_id": "secondary",
+      "paragraph_id": "sec1-p2",
+      "section": "Introduction",
+      "text": "A reconstruction rule can be attractive for two different reasons. It may have a transparent implementation and produce values that a reviewer can check against the neighbouring days. It may also have a reproducible error profile on a benchmark that fixes the missing observations before either method is run. Linear interpolation has the first of these properties by construction, but good performance depends on the temperatures at the bracket dates. A fitted annual harmonic is also transparent, although its calendar-based estimate may be relatively insensitive to the timing of abrupt changes in flow or to a departure from an average winter."
+    },
+    {
+      "source_id": "secondary",
+      "paragraph_id": "sec1-p3",
+      "section": "Introduction",
+      "text": "We address the two evaluation questions in sequence. First, we ran both procedures on a reference release with a fixed split and a distributed scoring script. The reference archive was selected to keep the benchmark comparable with other evaluations of daily reconstruction. We then applied the same two families of methods to a local collection where the intended use was to fill occasional single days during the cool season. The local evaluation used an error summary suited to reviewing the typical missing day rather than creating an additional score for the reference leaderboard."
+    },
+    {
+      "source_id": "secondary",
+      "paragraph_id": "sec2-p1",
+      "section": "Methods",
+      "text": "We used release 1.1 of the StreamTemp Reference collection, accession STR22-R1.1, listed in the release notes as StreamTemp Reference 2022. The benchmark comparison used its published block-04 split. The calendar supplied for training covered 2013–2018. The test years were 2019–2020, with one internal seven-day masked gap per year at each of the 12 reference stations. No station or masked date was removed. We applied the distributed scoring script using the default weights, with 168 station-days contributing to the pooled reference comparison. We used the accompanying calendar table to assign annual sine and cosine terms."
+    },
+    {
+      "source_id": "secondary",
+      "paragraph_id": "sec2-p2",
+      "section": "Methods",
+      "text": "We fitted a harmonic regression with ordinary least squares for each station, using an intercept and the two annual terms supplied for the split. Fitting used only observed dates from 2013–2018. The resulting coefficients were applied directly to the masked dates, without refitting or adjusting the predictions to match the adjacent observations. For linear interpolation, we joined the nearest retained daily mean on each side of the missing block. The nearest observations were allowed to fall in the test period under the release rules. We refer to the harmonic and interpolation procedures as HR and LI in the rest of the paper."
+    },
+    {
+      "source_id": "secondary",
+      "paragraph_id": "sec2-p3",
+      "section": "Methods",
+      "text": "On the reference split, error was defined as Tpred minus Tobs, where Tpred is the predicted daily mean and Tobs is the unmasked observation used for scoring. The benchmark metric was pooled root mean square error (RMSE, °C). The mean of the squared errors was taken over all scored station-days, and the root was taken once, after pooling. Lower pooled RMSE means closer agreement with the held-out observations under this metric. We used the metric as a descriptive score, since neighbouring errors within one seven-day gap should not be treated as unrelated observations."
+    },
+    {
+      "source_id": "secondary",
+      "paragraph_id": "sec2-p4",
+      "section": "Methods",
+      "text": "For local evaluation we used the Fenlake spring tributary logger collection (FL-FIELD/2020-r1), referred to as the field series. It contains daily means from six channels receiving spring discharge, based on 10-minute logger readings. For the local harmonic fits we used available daily means from October through March in the three prior cool seasons. The test records spanned October 2020 through March 2021. We masked eight isolated days per channel after requiring a valid observation on both neighbouring dates. This produced 48 masked station-days. The regional records were collected independently and are absent from StreamTemp Reference 2022."
+    },
+    {
+      "source_id": "secondary",
+      "paragraph_id": "sec2-p5",
+      "section": "Methods",
+      "text": "We summarized local performance with the median absolute error in degrees Celsius over the 48 masked days. The median reflects the size of a typical single-day discrepancy for the field team. It is neither a root mean square error nor an average of per-channel error summaries. The mask avoided days near scheduled logger removal because at these times a daily mean had sometimes been calculated from only part of a day. Within the retained records, the masked dates were selected before the interpolation and regression comparisons. No additional filter was applied after examining model errors."
+    },
+    {
+      "source_id": "secondary",
+      "paragraph_id": "sec3-p1",
+      "section": "Results",
+      "text": "For accession STR22-R1.1 on block-04, the pooled RMSE over 168 station-days was 0.96 °C for harmonic regression and 0.81 °C for linear interpolation. Thus, linear interpolation had lower pooled RMSE than harmonic regression for the reference comparison. Both predictions were present for all masked station-days. The pooled difference describes error on this mask and does not measure the probability that interpolation will be better in another release. We retained the mask as supplied and report the rounded output from the release scoring procedure."
+    },
+    {
+      "source_id": "secondary",
+      "paragraph_id": "sec3-p2",
+      "section": "Results",
+      "text": "In the Fenlake field series, the median absolute error was 0.31 °C for HR and 0.24 °C for LI on the isolated-day mask. Several errors were larger on dates immediately after a local maintenance visit, but these dates represented too few observations to support a separate comparison. Some channels were nearly flat at the daily scale, so interpolation errors at those sites could remain small even if the surrounding values were slightly displaced by sensor noise. The local result describes a pooled median for the selected dates. It should not be interpreted as the size of the expected discrepancy at every channel."
+    },
+    {
+      "source_id": "secondary",
+      "paragraph_id": "sec4-p1",
+      "section": "Discussion",
+      "text": "The local error contrast is consistent with an advantage for using nearby observations when only one day is missing. The field design does not quantify why daily means changed slowly, and we did not measure groundwater flux or use tracers to distinguish among contributions from different springs. The logger collection also contains few gaps spanning several consecutive days within the validated part of the record. We therefore conducted a single-day masking exercise and retained the reference comparison as a distinct test. A winter network assessed with pooled median absolute error and a multi-season network assessed with pooled RMSE answer different questions even when both report errors in degrees Celsius."
+    },
+    {
+      "source_id": "secondary",
+      "paragraph_id": "sec4-p2",
+      "section": "Discussion",
+      "text": "Although we recorded the release accession, split and metric, we did not archive the final station-day predictions or the exact analysis environment. Another analyst can identify the claimed comparison from the prose and reconstruct the evaluation rule but cannot check whether our implementation generated the same intermediate calendar and model inputs. Visible output from the scoring script was transcribed at the time of the analysis. The manuscript contains the resulting aggregates. A full comparison across implementations would require the intermediate predictions and an audited mapping from their dates back to the mask."
+    },
+    {
+      "source_id": "secondary",
+      "paragraph_id": "sec4-p3",
+      "section": "Discussion",
+      "text": "The findings speak to retrospective reconstruction when observations from both sides of a gap can be checked. In a live monitoring dashboard the observation after a gap might not yet exist, and the same interpolation rule would then be inapplicable. A station could wait for another valid day before filling a short gap, or it could report the gap explicitly in daily summaries until the record was reviewed. We did not compare those operating policies. Our study also does not support inferences at subdaily resolution, even though the original instruments sampled more frequently than the series used in the evaluation."
+    },
+    {
+      "source_id": "secondary",
+      "paragraph_id": "sec4-p4",
+      "section": "Discussion",
+      "text": "There is also a distinction between recovering a value for display and constructing a series for a regulatory trend analysis. A filled day in a display can be labelled and inspected alongside its neighbours. A trend analysis can give reconstructed and observed days different roles, depending on how uncertainty is propagated into a seasonal summary. The masking exercise quantified the discrepancy at selected daily targets under two reconstruction rules. It did not establish how often thresholds would be crossed after reconstruction or how a confidence interval for a multi-year trend would change. Either decision would require a validation design aligned with the specific downstream use."
+    },
+    {
+      "source_id": "secondary",
+      "paragraph_id": "sec5-p1",
+      "section": "Conclusions",
+      "text": "Straight-line interpolation produced lower reported pooled RMSE than the harmonic fit on the named reference split. It also gave lower median absolute error for isolated missing days in the independent Fenlake winter collection. We recommend recording the method and the location of each gap whenever reconstructed daily means enter routine products. We leave performance at other gap lengths and on unbracketed records as questions for future evaluations."
+    }
+  ]
+}

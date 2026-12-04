@@ -1,0 +1,35 @@
+{
+  "corpus_id": "stream-temperature-reconstruction-case1",
+  "sources": [
+    {
+      "source_id": "primary",
+      "doi": "10.5555/str22.2024.017",
+      "title": "Seasonal reconstruction of daily stream temperature during monitoring interruptions",
+      "authors": [
+        "Nadia Perrin",
+        "Derek S. Yeung",
+        "Lukas M. Frei"
+      ],
+      "year": 2024,
+      "version": "Version of record",
+      "license": "CC-BY-4.0",
+      "file": "primary-material.json",
+      "sha256": "2f590282b414256c8a46c783a59be1a8daa03c41041a770c9af2fa0676fd466a"
+    },
+    {
+      "source_id": "secondary",
+      "doi": "10.5555/str22.2025.042",
+      "title": "A paired comparison of reconstruction rules for spring-fed stream records",
+      "authors": [
+        "Anika R. Vos",
+        "Tomás E. Leal"
+      ],
+      "year": 2025,
+      "version": "Version of record",
+      "license": "CC-BY-4.0",
+      "file": "secondary-material.json",
+      "publisher_xml": "secondary-publisher.xml",
+      "sha256": "fbbba6109ea2a364dc7a8e387970bc38519ebd87d2a691042b741eba05587eb0"
+    }
+  ]
+}
